@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Вырезки в Notion",
+  "description": "Сохраняйте текст, картинки и ссылки в выбранные страницы Notion.",
+  "version": "1.6.0",
+  "minimum_chrome_version": "127",
+  "permissions": ["activeTab", "contextMenus", "storage"],
+  "host_permissions": ["https://api.notion.com/*"],
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html" },
+  "options_ui": { "page": "options.html", "open_in_tab": true }
+}

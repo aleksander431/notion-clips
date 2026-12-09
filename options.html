@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки · Вырезки в Notion</title>
+  <link rel="icon" href="icons/32.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="appearance.js"></script>
+  <script type="module" src="options.js"></script>
+</head>
+<body class="options">
+  <main class="settings-shell">
+    <header class="brand">
+      <img src="icons/48.png" alt="" width="48" height="48">
+      <div>
+        <h1>Вырезки в Notion</h1>
+        <p>Настройки сохранения</p>
+      </div>
+    </header>
+
+    <section class="panel" aria-labelledby="theme-title">
+      <h2 id="theme-title">Тема оформления</h2>
+      <fieldset id="theme-switch" class="theme-switch" aria-labelledby="theme-title" disabled>
+        <label><input type="radio" name="color-theme" value="system" checked><span>Как в системе</span></label>
+        <label><input type="radio" name="color-theme" value="light"><span>Светлая</span></label>
+        <label><input type="radio" name="color-theme" value="dark"><span>Тёмная</span></label>
+      </fieldset>
+      <div class="status" id="theme-status" role="status" data-state="error" hidden></div>
+    </section>
+
+    <form id="settings-form">
+      <fieldset id="fields" disabled>
+        <section class="panel" aria-labelledby="connection-title">
+          <h2 id="connection-title">Подключение Notion</h2>
+          <p>Создайте внутреннее подключение с правами <strong>Read content</strong> и <strong>Insert content</strong>. В разделе <strong>Content access</strong> откройте ему доступ к нужным разделам. В окошке расширения появятся эти страницы и их подстраницы.</p>
+          <p><a href="https://app.notion.com/developers/connections" target="_blank" rel="noopener noreferrer">Открыть подключения Notion ↗</a></p>
+          <label for="token">Токен подключения</label>
+          <input type="password" id="token" placeholder="Вставьте токен из Notion" autocomplete="off" spellcheck="false" aria-describedby="token-hint">
+          <p id="token-hint" class="hint">Хранится локально в профиле браузера.</p>
+        </section>
+
+        <button class="primary" id="save-settings">Подключить Notion</button>
+      </fieldset>
+      <p class="status" id="form-status" role="status" hidden></p>
+      <button class="primary reload-extension" id="reload-extension" type="button" hidden>Перезагрузить расширение</button>
+    </form>
+  </main>
+
+</body>
+</html>

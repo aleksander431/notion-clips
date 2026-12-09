@@ -1,0 +1,66 @@
+name: Release extension
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Build ZIP
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: python3 scripts/package_extension.py --tag "$RELEASE_TAG"
+      - name: Attach ZIP and checksum to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          mkdir -p "$RUNNER_TEMP/notion-clips-release"
+          for name in notion-clips.zip notion-clips.zip.sha256; do
+            if grep -Fxq "$name" <<< "$assets"; then
+              gh release download "$RELEASE_TAG" --pattern "$name" --dir "$RUNNER_TEMP/notion-clips-release"
+              cmp "dist/$name" "$RUNNER_TEMP/notion-clips-release/$name"
+            else
+              gh release upload "$RELEASE_TAG" "dist/$name"
+            fi
+          done
+  edge:
+    needs: release
+    if: ${{ !github.event.release.prerelease && vars.EDGE_PRODUCT_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: edge-add-ons-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Download release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --pattern 'notion-clips.zip*' --dir dist
+          cd dist
+          sha256sum --check notion-clips.zip.sha256
+      - name: Submit update to Edge Add-ons
+        env:
+          EDGE_PRODUCT_ID: ${{ vars.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+        run: node scripts/publish_edge.mjs dist/notion-clips.zip

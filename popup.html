@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вырезки в Notion</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="appearance.js"></script>
+  <script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <svg class="icon-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-settings" viewBox="0 0 24 24">
+      <path d="M10 3h4l.6 2.5 1.5.9 2.5-.7 2 3.5-1.9 1.8v2l1.9 1.8-2 3.5-2.5-.7-1.5.9L14 21h-4l-.6-2.5-1.5-.9-2.5.7-2-3.5L5.3 13v-2L3.4 9.2l2-3.5 2.5.7 1.5-.9z"/>
+      <circle cx="12" cy="12" r="3.1"/>
+    </symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24">
+      <path d="M20 10a8 8 0 0 0-13.5-4.2L4 8m0-5v5h5m-5 6a8 8 0 0 0 13.5 4.2L20 16m0 5v-5h-5"/>
+    </symbol>
+    <symbol id="icon-page-add" viewBox="0 0 24 24">
+      <path d="M18 10V8l-5-5H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6m1-18v5h5m-2 5v8m-4-4h8"/>
+    </symbol>
+    <symbol id="icon-record-add" viewBox="0 0 24 24">
+      <path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5M3 9h18M8 9v11m-5-6h8m7-1v8m-4-4h8"/>
+    </symbol>
+    <symbol id="icon-save" viewBox="0 0 24 24">
+      <path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4zM9 10h6m-3-3v6"/>
+    </symbol>
+    <symbol id="icon-open-page" viewBox="0 0 24 24">
+      <path d="M13 4h7v7m0-7-9 9m8 1v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/>
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24">
+      <path d="m6 6 12 12M18 6 6 18"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24">
+      <path d="m5 12 4 4L19 6"/>
+    </symbol>
+  </svg>
+  <template id="tree-open-link">
+    <a class="icon-button tree-open" target="_blank" rel="noopener noreferrer">
+      <svg aria-hidden="true"><use href="#icon-open-page"/></svg>
+    </a>
+  </template>
+
+  <main>
+    <header class="brand">
+      <img src="icons/48.png" alt="" width="36" height="36">
+      <h1>Вырезки в Notion</h1>
+      <button class="icon-button icon-quiet settings-link" id="open-settings" type="button" aria-label="Настройки" title="Настройки">
+        <svg aria-hidden="true"><use href="#icon-settings"/></svg>
+      </button>
+    </header>
+
+    <p id="setup-message" hidden>Подключите Notion в настройках, чтобы увидеть дерево страниц.</p>
+    <section id="notion-pages" hidden aria-labelledby="pages-title">
+      <div class="destination" aria-live="polite">
+        <span>Куда сохранять</span>
+        <strong id="destination">Выберите страницу в дереве</strong>
+      </div>
+
+      <div class="tree-heading">
+        <h2 id="pages-title">Страницы Notion</h2>
+        <button class="icon-button icon-quiet" id="refresh-tree" type="button" aria-label="Обновить дерево" title="Обновить дерево">
+          <svg aria-hidden="true"><use href="#icon-refresh"/></svg>
+        </button>
+      </div>
+      <div class="tree-panel" id="tree"></div>
+      <p class="status" id="tree-status" role="status" hidden></p>
+
+      <div class="popup-actions">
+        <button class="secondary icon-button" id="new-page" type="button" aria-label="Новая подстраница" title="Новая подстраница">
+          <svg class="add-page-icon" aria-hidden="true"><use href="#icon-page-add"/></svg>
+          <svg class="add-record-icon" aria-hidden="true"><use href="#icon-record-add"/></svg>
+        </button>
+        <button class="primary icon-button" id="save-page" type="button" aria-label="Сохранить вкладку в Notion" title="Сохранить вкладку в Notion">
+          <svg aria-hidden="true"><use href="#icon-save"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <div class="status" id="clip-result" hidden>
+      <p id="clip-status" role="status"></p>
+    </div>
+    <button class="primary reload-extension" id="reload-extension" type="button" hidden>Перезагрузить расширение</button>
+  </main>
+
+  <dialog id="create-dialog" aria-labelledby="create-title">
+    <form id="create-form">
+      <h2 id="create-title">Новая подстраница</h2>
+      <p id="new-parent" class="hint"></p>
+      <fieldset id="create-fields">
+        <label id="database-field" for="new-database" hidden>База Notion
+          <select id="new-database"></select>
+        </label>
+        <label for="new-name">Название</label>
+        <input id="new-name" type="text" maxlength="2000" required autofocus>
+        <section id="record-options" class="record-form" hidden>
+          <p id="record-template" class="hint" hidden></p>
+          <div id="record-fields" class="record-fields"></div>
+          <p id="record-fields-note" class="hint" hidden></p>
+          <p class="status" id="record-fields-status" role="status" hidden></p>
+          <button class="secondary icon-button" id="retry-record-fields" type="button" aria-label="Повторить загрузку полей" title="Повторить загрузку полей" hidden>
+            <svg aria-hidden="true"><use href="#icon-refresh"/></svg>
+          </button>
+        </section>
+        <div class="popup-actions">
+          <button class="secondary icon-button" id="cancel-create" type="button" aria-label="Отмена" title="Отмена">
+            <svg aria-hidden="true"><use href="#icon-close"/></svg>
+          </button>
+          <button class="primary icon-button" id="submit-create" aria-label="Создать" title="Создать">
+            <svg aria-hidden="true"><use href="#icon-check"/></svg>
+          </button>
+        </div>
+      </fieldset>
+      <p class="status" id="create-status" role="status" hidden></p>
+    </form>
+  </dialog>
+</body>
+</html>
