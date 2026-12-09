@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Вырезки в Notion",
   "description": "Сохраняйте текст, картинки и ссылки в выбранные страницы Notion.",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "minimum_chrome_version": "127",
   "permissions": ["activeTab", "contextMenus", "storage"],
   "host_permissions": ["https://api.notion.com/*"],
