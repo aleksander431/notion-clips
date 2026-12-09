@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
@@ -18,31 +18,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Build ZIP
-        shell: bash
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: python scripts/package_extension.py --tag "$RELEASE_TAG"
-      - name: Build Windows updater
-        shell: pwsh
-        run: |
-          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          $source = (Resolve-Path -LiteralPath 'scripts\NotionClipsUpdater.cs').Path
-          $output = Join-Path (Resolve-Path -LiteralPath 'dist').Path 'update-extension.exe'
-          & $csc /nologo /utf8output /optimize+ /target:winexe /codepage:65001 "/out:$output" /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll $source
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test installation in a temporary folder
-        shell: pwsh
-        run: |
-          $dist = (Resolve-Path -LiteralPath 'dist').Path
-          $testRoot = Join-Path $env:RUNNER_TEMP ('notion-clips-' + [guid]::NewGuid().ToString('N'))
-          $updaterArguments = @('--quiet', '--install-root', ('"{0}"' -f $testRoot), '--package-directory', ('"{0}"' -f $dist))
-          $test = Start-Process -FilePath (Join-Path $dist 'update-extension.exe') -ArgumentList $updaterArguments -WindowStyle Hidden -Wait -PassThru
-          if ($test.ExitCode -ne 0) { throw "Updater exited with code $($test.ExitCode)" }
-          $expected = (Get-Content -LiteralPath manifest.json -Raw | ConvertFrom-Json).version
-          $actual = (Get-Content -LiteralPath (Join-Path $testRoot 'Extension\manifest.json') -Raw | ConvertFrom-Json).version
-          if ($actual -cne $expected) { throw "Installed $actual, expected $expected" }
-      - name: Attach ZIP, checksum and Windows updater to release
-        shell: bash
+        run: python3 scripts/package_extension.py --tag "$RELEASE_TAG"
+      - name: Attach ZIP and checksum to release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -58,9 +37,6 @@ jobs:
               gh release upload "$RELEASE_TAG" "dist/$name"
             fi
           done
-          if ! grep -Fxq 'update-extension.exe' <<< "$assets"; then
-            gh release upload "$RELEASE_TAG" dist/update-extension.exe
-          fi
   edge:
     needs: release
     if: ${{ !github.event.release.prerelease && vars.EDGE_PRODUCT_ID != '' }}
