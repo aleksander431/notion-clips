@@ -1,10 +1,27 @@
 import { notionPageUrl, webUrl } from "./notion.js";
 import { offerExtensionReload, readExtensionState } from "./extension-state.js";
 import { renderRecordFields } from "./record-fields.js";
+import { openDrafts, readDraft, saveDraft, clearDraft } from "./draft.js";
 
 const panel = document.querySelector("#notion-pages");
-const destination = document.querySelector("#destination");
 const tree = document.querySelector("#tree");
+const newNote = document.querySelector("#new-note");
+const search = document.querySelector("#tree-search");
+let treeScroll = 0;
+let lastQuery = "";
+
+search.addEventListener("input", () => renderTree());
+search.addEventListener("keydown", (event) => {
+  if (event.isComposing || !search.value.trim()) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    search.value = "";
+    renderTree();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    tree.querySelector(".page-button")?.click();
+  }
+});
 const treeStatus = document.querySelector("#tree-status");
 const refresh = document.querySelector("#refresh-tree");
 const save = document.querySelector("#save-page");
@@ -70,6 +87,7 @@ function updateActions() {
   const hasDatabase = databasesForCreation().length > 0;
   refresh.disabled = busy;
   save.disabled = busy || saving || Boolean(activeDatabaseId) || !state.selectedPage || !canSaveTab;
+  newNote.disabled = !draftReady || busy || saving || Boolean(activeDatabaseId) || !state.selectedPage;
   add.disabled = busy || (!state.selectedPage && !hasDatabase);
   const action = hasDatabase ? "Новая запись в базе" : "Новая подстраница";
   add.dataset.kind = hasDatabase ? "database" : "page";
@@ -94,24 +112,25 @@ function pagePath(page, byId) {
 
 function renderTree() {
   panel.hidden = !state.configured;
+  refresh.hidden = !state.configured;
   setup.hidden = state.configured;
   updateActions();
   if (!state.configured) return;
 
   const byId = entriesById();
-  const path = pagePath(state.selectedPage, byId).map((page) => page.name).join(" / ");
-  destination.textContent = path || "Выберите страницу в дереве";
-  destination.title = path;
-
+  const query = search.value.trim().toLowerCase();
   const byParent = new Map();
   for (const page of byId.values()) {
-    const parentId = byId.has(page.parentId) ? page.parentId : null;
+    if (query && !page.name.toLowerCase().includes(query)) continue;
+    const parentId = !query && byId.has(page.parentId) ? page.parentId : null;
     if (!byParent.has(parentId)) byParent.set(parentId, []);
     byParent.get(parentId).push(page);
   }
 
   const previousFocus = tree.contains(document.activeElement) ? document.activeElement.dataset : null;
-  const scroll = tree.scrollTop;
+  if (!lastQuery) treeScroll = tree.scrollTop;
+  const scroll = query === lastQuery ? tree.scrollTop : query ? 0 : treeScroll;
+  lastQuery = query;
   const rendered = new Map();
 
   function branch(parentId) {
@@ -144,6 +163,13 @@ function renderTree() {
       if (isDatabase) pick.dataset.kind = "database";
       pick.textContent = page.name;
       pick.title = isDatabase ? `База Notion · ${page.name}` : page.name;
+      if (query && byId.has(page.parentId)) {
+        const context = document.createElement("span");
+        context.className = "result-path";
+        context.textContent = pagePath(page, byId).slice(0, -1).map(item => item.name).join(" / ");
+        pick.append(context);
+        pick.title += ` — ${context.textContent}`;
+      }
       if (isDatabase) pick.setAttribute("aria-label", `База Notion «${page.name}»`);
       pick.setAttribute("aria-pressed", String(page.id === (activeDatabaseId || state.selectedPage?.id)));
       pick.addEventListener("click", () => selectEntry(page));
@@ -173,6 +199,10 @@ function renderTree() {
     empty.textContent = !state.notionTree
       ? "Загружаем дерево страниц…"
       : "Откройте подключению доступ к страницам в Notion и нажмите «Обновить».";
+    if (query && state.notionTree) {
+      empty.setAttribute("role", "status");
+      empty.textContent = "Ничего не найдено. Попробуйте другое название или обновите дерево.";
+    }
     tree.replaceChildren(empty);
   }
 
@@ -286,19 +316,192 @@ refresh.addEventListener("click", async () => {
   await checkSelectedPage();
 });
 
-save.addEventListener("click", async () => {
+const noteDialog = document.querySelector("#note-dialog");
+const noteForm = document.querySelector("#note-form");
+const noteFields = noteForm.querySelector("fieldset");
+const noteText = noteForm.querySelector("textarea");
+const picker = noteForm.querySelector("input");
+const attachments = document.querySelector("#attachments");
+const noteStatus = document.querySelector("#note-status");
+const files = new Set();
+let draftReady = false;
+let draftReadFailed = false;
+let revision;
+let notePage;
+
+function draftError() {
+  setStatus(noteStatus, "error", "Не удалось сохранить черновик. Не закрывайте окно до отправки.");
+}
+
+function rememberNote(withFiles = false) {
+  revision = crypto.randomUUID();
+  const meta = { revision, pageId: notePage.id, text: noteText.value,
+    start: noteText.selectionStart, end: noteText.selectionEnd };
+  return saveDraft(meta, withFiles ? [...files] : undefined).catch(draftError);
+}
+
+noteText.oninput = () => rememberNote();
+
+async function restoreNote() {
+  let stage = "Открытие хранилища";
+  draftReadFailed = true;
+  try {
+    await openDrafts();
+    stage = "Чтение черновика";
+    const draft = await readDraft();
+    if (!draft) {
+      draftReadFailed = false;
+      return;
+    }
+    if (!state.configured) return;
+    stage = "Восстановление заметки";
+    notePage = state.notionTree?.pages.find(page => page.id === draft.pageId);
+    if (!notePage) {
+      setStatus(treeStatus, "error", "Страница черновика недоступна. Обновите дерево перед открытием заметки.");
+      return;
+    }
+    revision = draft.revision;
+    noteText.value = draft.text;
+    attachFiles(draft.files, true);
+    openNote();
+    noteText.setSelectionRange(draft.start, draft.end);
+    draftReadFailed = false;
+  } catch (error) {
+    console.error(stage, error);
+    setStatus(treeStatus, "error", `${stage} — ${error?.name || "ошибка"}. Нажмите карандаш для повторной попытки.`);
+  } finally {
+    draftReady = true;
+    updateActions();
+  }
+}
+
+function openNote() {
+  document.querySelector("#note-target").textContent = pagePath(notePage, entriesById()).map(p => p.name).join(" / ");
+  noteDialog.showModal();
+  noteText.focus();
+}
+
+newNote.addEventListener("click", () => {
+  if (draftReadFailed) {
+    draftReady = false;
+    updateActions();
+    setStatus(treeStatus, "");
+    return restoreNote();
+  }
+  notePage = state.selectedPage;
+  openNote();
+  rememberNote(true);
+});
+
+function attachFiles(incoming, restoring = false) {
+  if (noteFields.disabled) return;
+  setStatus(noteStatus, "");
+  const batch = [...files, ...incoming];
+  if (batch.length > 20 || batch.reduce((sum, file) => sum + file.size, 0) > 20 * 1024 ** 2) {
+    return setStatus(noteStatus, "error", "Не добавлено. Лимит — 20 файлов и 20 МиБ на заметку.");
+  }
+  if (batch.some(file => !file.size)) return setStatus(noteStatus, "error", "Пустые файлы прикрепить нельзя.");
+  for (const file of incoming) {
+    files.add(file);
+    const row = document.createElement("div");
+    if (file.type.startsWith("image/")) {
+      const preview = document.createElement("img");
+      preview.alt = "";
+      preview.src = URL.createObjectURL(file);
+      row.append(preview);
+    }
+    const label = document.createElement("span");
+    label.textContent = file.name;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Удалить " + file.name);
+    remove.onclick = () => {
+      files.delete(file);
+      const preview = row.querySelector("img");
+      if (preview) URL.revokeObjectURL(preview.src);
+      row.remove();
+      rememberNote(true);
+    };
+    row.append(label, remove);
+    attachments.append(row);
+  }
+  if (!restoring) rememberNote(true);
+}
+
+document.querySelector("#attach").onclick = () => picker.click();
+picker.onchange = () => {
+  attachFiles(picker.files);
+  picker.value = "";
+};
+noteDialog.onpaste = event => {
+  if (!event.clipboardData.files.length) return;
+  event.preventDefault();
+  attachFiles(event.clipboardData.files);
+};
+document.querySelector("#cancel-note").onclick = () => {
+  clearDraft(revision).catch(draftError);
+  noteDialog.close();
+};
+noteDialog.oncancel = event => {
+  event.preventDefault();
+  if (!noteFields.disabled) document.querySelector("#cancel-note").click();
+};
+noteDialog.onclose = () => {
+  for (const image of attachments.querySelectorAll("img")) URL.revokeObjectURL(image.src);
+  attachments.replaceChildren();
+  files.clear();
+  noteForm.reset();
+  setStatus(noteStatus, "");
+};
+
+function encodeFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, data: reader.result });
+    reader.onerror = () => reject(new Error("Не удалось прочитать " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+noteForm.onsubmit = async event => {
+  event.preventDefault();
+  if (noteFields.disabled) return;
+  const text = noteText.value.trim();
+  if (!text && !files.size) return setStatus(noteStatus, "error", "Введите текст или прикрепите файл.");
+  noteFields.disabled = true;
+  setStatus(noteStatus, "pending", "Сохраняем в Notion…");
+  try {
+    const result = await command("save-note", {
+      id: notePage.id, revision, text, files: await Promise.all([...files].map(encodeFile))
+    });
+    if (!result.ok) throw new Error(result.error);
+    await clearDraft(revision).catch(console.error);
+    noteDialog.close();
+    setStatus(treeStatus, "success", "Заметка добавлена.");
+  } catch (error) {
+    setStatus(noteStatus, "error", error.message);
+  } finally {
+    noteFields.disabled = false;
+  }
+};
+
+save.addEventListener("click", saveTab);
+
+async function saveTab() {
   const id = state.selectedPage.id;
   saving = true;
   updateActions();
   try {
-    await command("save-page", { id, url: tab?.url, title: tab?.title });
+    await command("save-page", { id, url: tab.url, title: tab.title });
   } catch (error) {
     renderResult({ state: "error", message: error.message });
   } finally {
     saving = false;
     updateActions();
   }
-});
+}
 
 async function loadRecordForm() {
   const request = ++recordFormRequest;
@@ -404,6 +607,7 @@ try {
   if (configuration.configured && !hasDatabaseLinks) {
     await runTreeAction("refresh-tree", {}, "Загружаем дерево страниц…");
   }
+  await restoreNote();
   await checkSelectedPage();
 } catch (error) {
   renderResult({ state: "error", message: error.message });

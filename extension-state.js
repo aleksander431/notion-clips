@@ -1,8 +1,8 @@
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 6;
 
 class ReloadRequired extends Error {
   constructor() {
-    super("Окно уже обновилось. Перезагрузите расширение, затем откройте его снова.");
+    super("Окно и фоновая часть расширения разных версий. Перезагрузите расширение и откройте его снова. Локальный черновик сохранится.");
   }
 }
 

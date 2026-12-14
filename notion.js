@@ -40,7 +40,9 @@ export function clipBlocks(clip) {
   const label = title ? `Источник: ${Array.from(title).slice(0, 180).join("")}` : "Источник";
   const children = [];
 
-  if (clip.kind === "text") {
+  if (clip.kind === "frame") {
+    children.push(clip.frame);
+  } else if (clip.kind === "text") {
     const chunks = clip.value?.trim().match(/[\s\S]{1,1000}/gu);
     if (!chunks) throw new Error("Выделите текст, который хотите сохранить.");
     for (let index = 0; index < chunks.length; index += 100) {
@@ -76,7 +78,7 @@ export function clipBlocks(clip) {
 async function request(token, path, options = {}, retryRead = true) {
   const { method = "GET", body, write = false } = options;
   const headers = { Authorization: `Bearer ${token}`, "Notion-Version": API_VERSION };
-  if (body) headers["Content-Type"] = "application/json";
+  if (typeof body === "string") headers["Content-Type"] = "application/json";
 
   let response;
   try {
@@ -269,18 +271,38 @@ export async function listTreeChildren(token, parent) {
   return [...children.values()];
 }
 
-async function defaultTemplate(token, sourceId) {
+async function* templates(token, sourceId) {
   let cursor;
   do {
     const query = new URLSearchParams({ page_size: "100" });
     if (cursor) query.set("start_cursor", cursor);
     const response = await request(token, `data_sources/${sourceId}/templates?${query}`);
     const batch = await response.json();
-    const template = batch.templates.find((item) => item.is_default);
-    if (template) return template;
+    yield* batch.templates;
     cursor = batch.has_more ? batch.next_cursor : null;
   } while (cursor);
-  return undefined;
+}
+
+async function defaultTemplate(token, sourceId) {
+  for await (const template of templates(token, sourceId)) {
+    if (template.is_default) return template;
+  }
+}
+
+export async function excludeTemplates(token, entries, sources) {
+  const key = id => id.replaceAll("-", "").toLowerCase();
+  const hidden = new Set();
+  for (const source of sources) {
+    try {
+      for await (const template of templates(token, source)) hidden.add(key(template.id));
+    } catch (error) {
+      if (!unavailable(error)) throw error;
+      // A shared page may be readable even when its database is inaccessible.
+    }
+  }
+  for (const id of entries.keys()) {
+    if (hidden.has(key(id))) entries.delete(id);
+  }
 }
 
 async function recordDefinition(token, id) {
@@ -356,8 +378,39 @@ export async function createPage(token, parent, name, record) {
   return { page: { id: page.id, name, parentId: parent.id }, defaultTemplate: Boolean(template) };
 }
 
+async function uploadBlock(token, filename, blob) {
+  const content_type = blob.type || "application/octet-stream";
+  const upload = await request(token, "file_uploads", {
+    method: "POST", write: true,
+    body: JSON.stringify({ mode: "single_part", filename, content_type })
+  });
+  const { id: uploadId } = await upload.json();
+  const form = new FormData();
+  form.append("file", blob, filename);
+  const sent = await request(token, `file_uploads/${uploadId}/send`, { method: "POST", write: true, body: form });
+  if ((await sent.json()).status !== "uploaded") throw new Error("Notion не принял файл " + filename);
+  const image = /^image\/(jpeg|png|gif|webp|bmp|svg\+xml)$/.test(content_type);
+  const file = { type: "file_upload", file_upload: { id: uploadId } };
+  return image ? block("image", file) : block("file", { ...file, name: filename });
+}
+
 export async function appendClip(token, id, clip) {
-  const children = clipBlocks(clip);
+  const children = [];
+  if (clip.kind === "note") {
+    const chunks = clip.text.match(/[\s\S]{1,1000}/gu);
+    if (chunks) children.push(block("paragraph", { rich_text: chunks.map(chunk => richText(chunk)) }));
+    for (const { name, data } of clip.files) {
+      if (!data.startsWith("data:")) throw new Error("Ошибка чтения файла.");
+      const blob = await (await fetch(data)).blob();
+      children.push(await uploadBlock(token, name, blob));
+    }
+  } else {
+    if (clip.kind === "frame") {
+      const frame = await uploadBlock(token, "frame.jpg", clip.blob);
+      clip = { ...clip, frame };
+    }
+    children.push(...clipBlocks(clip));
+  }
   const body = JSON.stringify({ children });
   if (children.length > 100 || new TextEncoder().encode(body).length > 490_000) {
     throw new Error("Выделение слишком большое. Сохраните его по частям.");

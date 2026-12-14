@@ -21,7 +21,6 @@
   --on-primary: light-dark(#ffffff, #12271b);
   --focus: light-dark(#37725c, #9bdbb6);
   --hover: light-dark(#edf0e5, #2c3b32);
-  --destination: light-dark(#e6ede2, #2c4235);
   --selected: light-dark(#e1ecde, #345140);
   --selected-text: light-dark(#1e513b, #d2f4de);
   --pending: light-dark(#f3ead0, #433821);
@@ -144,9 +143,9 @@ button:disabled { opacity: .65; cursor: default; }
 .status[data-state="error"] { color: var(--error-text); background: var(--error); }
 
 .popup { width: 382px; padding: 16px; }
-.popup h1 { font-size: 18px; letter-spacing: -.025em; }
-.popup .brand { margin-bottom: 17px; gap: 9px; }
-.popup .settings-link { margin-inline-start: auto; }
+.popup h1 { font-size: 16px; letter-spacing: -.025em; margin-inline-end: auto; }
+.popup .brand { margin-bottom: 8px; gap: 6px; }
+.popup .brand .icon-button { width: 32px; height: 32px; }
 .popup .hint { margin-top: 8px; }
 .popup button { font-size: 13px; }
 
@@ -158,19 +157,15 @@ button:disabled { opacity: .65; cursor: default; }
 #new-page[data-kind="database"] .add-page-icon,
 #new-page:not([data-kind="database"]) .add-record-icon { display: none; }
 
-.destination {
-  display: grid;
-  gap: 2px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  background: var(--destination);
-  color: var(--green);
+#tree-search { margin: 0 0 8px; padding: 7px 10px; }
+.page-button .result-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
 }
-
-.destination span { font-size: 11px; font-weight: 650; }
-.destination strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; }
-.tree-heading { display: flex; align-items: center; justify-content: space-between; margin: 11px 0 4px; }
-.tree-heading h2 { font-size: 14px; }
 
 .tree-panel {
   overflow: auto;
@@ -209,6 +204,14 @@ button:disabled { opacity: .65; cursor: default; }
 .tree-open:hover { color: var(--green); background: var(--hover); }
 .tree-open:focus-visible { outline-offset: -2px; }
 .popup-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+#new-note, #attach { margin-right: auto; }
+#note-dialog textarea { resize: vertical; margin-top: 12px; }
+#attachments { max-height: 130px; overflow: auto; }
+#attachments div { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+#attachments img { width: 42px; height: 42px; object-fit: contain; }
+#attachments span { flex: 1; overflow-wrap: anywhere; font-size: 12px; }
+#attachments button { padding: 3px 8px; }
 
 .popup dialog {
   width: calc(100% - 32px);

@@ -1,0 +1,47 @@
+let db;
+
+export function openDrafts() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("notion-clips-drafts", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("draft");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      db = request.result;
+      resolve();
+    };
+  });
+}
+
+function transact(mode, action) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("draft", mode);
+    tx.onabort = () => reject(tx.error);
+    const result = action(tx.objectStore("draft"));
+    tx.oncomplete = () => resolve(result?.());
+  });
+}
+
+export function readDraft() {
+  return transact("readonly", store => {
+    const meta = store.get("meta");
+    const files = store.get("files");
+    return () => meta.result && { ...meta.result, files: files.result || [] };
+  });
+}
+
+export function saveDraft(meta, files) {
+  return transact("readwrite", store => {
+    if (files) store.put(files, "files");
+    store.put(meta, "meta");
+  });
+}
+
+export async function clearDraft(revision) {
+  if (!db) await openDrafts();
+  return transact("readwrite", store => {
+    const current = store.get("meta");
+    current.onsuccess = () => {
+      if (!revision || current.result?.revision === revision) store.clear();
+    };
+  });
+}
