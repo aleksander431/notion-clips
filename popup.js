@@ -1,7 +1,7 @@
 import { notionPageUrl, webUrl } from "./notion.js";
 import { offerExtensionReload, readExtensionState } from "./extension-state.js";
 import { renderRecordFields } from "./record-fields.js";
-import { openDrafts, readDraft, saveDraft, clearDraft } from "./draft.js";
+import { openDrafts, readDraft, saveDraft, clearDraft, readRecordDraft, saveRecordDraft, clearRecordDraft } from "./draft.js";
 
 const panel = document.querySelector("#notion-pages");
 const tree = document.querySelector("#tree");
@@ -53,7 +53,10 @@ let activeDatabaseId;
 let parentForNewPage;
 let createsRecord = false;
 let recordTemplateId;
-let readRecordChanges;
+let recordControls;
+let recordDraft;
+let recordWrite;
+let storedAttachments;
 let recordFormRequest = 0;
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const canSaveTab = Boolean(webUrl(tab?.url));
@@ -90,7 +93,7 @@ function updateActions() {
   const filteredOut = !target?.name.toLowerCase().includes(search.value.trim().toLowerCase());
   save.disabled = busy || saving || Boolean(activeDatabaseId) || filteredOut || !canSaveTab;
   newNote.disabled = !draftReady || busy || saving || (!resumeDraft && !draftReadFailed && (Boolean(activeDatabaseId) || filteredOut));
-  add.disabled = busy || filteredOut || (!state.selectedPage && !hasDatabase);
+  add.disabled = !draftReady || busy || filteredOut || (!state.selectedPage && !hasDatabase);
   const action = hasDatabase ? "Новая запись в базе" : "Новая подстраница";
   add.dataset.kind = hasDatabase ? "database" : "page";
   add.setAttribute("aria-label", action);
@@ -372,7 +375,7 @@ function flushNote() {
 window.addEventListener("pagehide", flushNote);
 document.addEventListener("visibilitychange", () => { if (document.hidden) flushNote(); });
 
-async function restoreNote() {
+async function restoreNote(deferOpen = false) {
   let stage = "Открытие хранилища";
   draftReadFailed = true;
   try {
@@ -386,6 +389,10 @@ async function restoreNote() {
       return;
     }
     if (!state.configured) return;
+    if (deferOpen) {
+      draftReadFailed = false;
+      return;
+    }
     stage = "Восстановление заметки";
     revision = draft.revision;
     noteText.value = draft.text;
@@ -548,8 +555,28 @@ async function saveTab() {
   }
 }
 
+function rememberRecord(parked = false) {
+  if (!createsRecord || !dialog.open || createFields.disabled) return;
+  const id = newDatabase.value;
+  const fields = recordDraft?.databaseId === id ? recordDraft.fields : {};
+  const attachments = recordControls?.attachments() ?? (recordDraft?.databaseId === id ? recordDraft.attachments : {});
+  const pasteTarget = recordControls ? recordControls.pasteTarget() : recordDraft?.databaseId === id ? recordDraft.pasteTarget : undefined;
+  recordDraft = {
+    databaseId: id, name: newName.value, revision: crypto.randomUUID(), parked, attachments, pasteTarget,
+    fields: recordControls?.draftFields() ?? fields
+  };
+  recordWrite = saveRecordDraft(recordDraft, attachments !== storedAttachments).then(() => {
+    storedAttachments = attachments;
+    return true;
+  }).catch(() => {
+    setStatus(createStatus, "error", "Не удалось сохранить черновик записи. Не закрывайте окно.");
+    return false;
+  });
+}
+
 async function loadRecordForm() {
   const request = ++recordFormRequest;
+  recordControls = undefined;
   submitCreate.disabled = true;
   recordTemplate.hidden = true;
   recordFieldsNote.hidden = true;
@@ -562,7 +589,7 @@ async function loadRecordForm() {
     const form = await command("read-record-form", { id: newDatabase.value });
     if (request !== recordFormRequest || !dialog.open) return;
     recordTemplateId = form.templateId;
-    readRecordChanges = renderRecordFields(recordFields, form.fields);
+    recordControls = renderRecordFields(recordFields, form.fields, recordDraft?.fields, recordDraft?.attachments, recordDraft?.pasteTarget);
     if (form.templateId) {
       recordTemplate.textContent = form.templateName ? `Шаблон «${form.templateName}»` : "Шаблон по умолчанию";
       recordTemplate.hidden = false;
@@ -584,14 +611,21 @@ async function loadRecordForm() {
   }
 }
 
-add.addEventListener("click", () => {
+function openCreate(draft) {
   const databases = databasesForCreation().sort((left, right) => nameOrder.compare(left.name, right.name));
   createsRecord = databases.length > 0;
   parentForNewPage = state.selectedPage;
   createForm.reset();
+  const cancel = document.querySelector("#cancel-create");
+  cancel.title = createsRecord ? "Удалить черновик записи" : "Отмена";
+  cancel.setAttribute("aria-label", cancel.title);
   document.querySelector("#create-title").textContent = createsRecord ? "Новая запись в базе" : "Новая подстраница";
   document.querySelector("#database-field").hidden = databases.length < 2;
   newDatabase.replaceChildren(...databases.map((database) => new Option(database.name, database.id)));
+  if (draft) {
+    newDatabase.value = draft.databaseId;
+    newName.value = draft.name;
+  }
   const parentHint = document.querySelector("#new-parent");
   parentHint.hidden = databases.length > 1;
   parentHint.textContent = createsRecord ? `База «${databases[0].name}»` : `Внутри «${parentForNewPage.name}»`;
@@ -599,26 +633,81 @@ add.addEventListener("click", () => {
   submitCreate.disabled = false;
   setStatus(createStatus, "");
   dialog.showModal();
-  if (createsRecord) loadRecordForm();
+  if (createsRecord) {
+    loadRecordForm();
+    rememberRecord();
+  }
+}
+
+add.addEventListener("click", () => {
+  const databases = databasesForCreation();
+  const resume = databases.some(db => db.id === recordDraft?.databaseId);
+  if (recordDraft && databases.length && !resume && !confirm("Заменить незавершённую запись в другой базе?")) return;
+  openCreate(resume ? recordDraft : null);
 });
 
-newDatabase.addEventListener("change", loadRecordForm);
+createForm.addEventListener("input", event => {
+  if (event.target !== newDatabase) rememberRecord();
+});
+recordFields.addEventListener("file-status", event => setStatus(createStatus, event.detail ? "error" : "", event.detail));
+document.addEventListener("paste", event => {
+  if (!dialog.open || !createsRecord || createFields.disabled || document.querySelector("#paste-dialog").open) return;
+  const incoming = [...(event.clipboardData?.files || [])];
+  if (!incoming.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const error = recordControls ? recordControls.paste(incoming) : "Дождитесь загрузки полей базы.";
+  setStatus(createStatus, error ? "error" : "", error);
+}, true);
+newDatabase.addEventListener("change", () => {
+  loadRecordForm();
+  rememberRecord();
+});
 retryRecordFields.addEventListener("click", loadRecordForm);
-document.querySelector("#cancel-create").addEventListener("click", () => dialog.close());
+document.querySelector("#cancel-create").addEventListener("click", async () => {
+  if (createsRecord && recordDraft) {
+    createFields.disabled = true;
+    try {
+      await recordWrite;
+      await clearRecordDraft(recordDraft.revision);
+      recordDraft = undefined;
+      storedAttachments = undefined;
+    } catch {
+      setStatus(createStatus, "error", "Не удалось удалить черновик записи.");
+      return;
+    } finally {
+      createFields.disabled = false;
+    }
+  }
+  dialog.close();
+});
 dialog.addEventListener("cancel", (event) => {
   if (createFields.disabled) event.preventDefault();
+  else if (createsRecord) {
+    rememberRecord(true);
+    setStatus(treeStatus, "success", "Черновик сохранён. Откройте создание записи в этой базе, чтобы продолжить.");
+  }
 });
 
 createForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (createFields.disabled || submitCreate.disabled) return;
+  if (createsRecord) rememberRecord();
   createFields.disabled = true;
   setStatus(createStatus, "pending", createsRecord ? "Создаём запись…" : "Создаём подстраницу…");
   try {
     const parentId = createsRecord ? newDatabase.value : parentForNewPage.id;
     const data = { parentId, name: newName.value };
-    if (createsRecord) data.form = { templateId: recordTemplateId, changes: readRecordChanges() };
+    if (createsRecord) {
+      if (!await recordWrite) throw new Error("Не удалось сохранить черновик. Проверьте свободное место.");
+      data.revision = recordDraft.revision;
+      data.form = { templateId: recordTemplateId, changes: recordControls.changes() };
+    }
     const result = await command(createsRecord ? "create-record" : "create-page", data);
+    if (createsRecord) {
+      recordDraft = undefined;
+      storedAttachments = undefined;
+    }
     dialog.close();
     state = result;
     if (createsRecord) {
@@ -652,7 +741,24 @@ try {
   if (configuration.configured && !hasDatabaseLinks) {
     await runTreeAction("refresh-tree", {}, "Загружаем дерево страниц…");
   }
-  await restoreNote();
+  if (state.configured) {
+    try {
+      await openDrafts();
+      recordDraft = await readRecordDraft();
+      storedAttachments = recordDraft?.attachments;
+    } catch {
+      setStatus(treeStatus, "error", "Не удалось прочитать черновик записи.");
+    }
+  }
+  const database = state.notionTree?.databases?.find(db => db.id === recordDraft?.databaseId);
+  if (database && !recordDraft.parked) {
+    activeDatabaseId = database.id;
+    applyState(state, true);
+    openCreate(recordDraft);
+  } else if (recordDraft && !database) {
+    setStatus(treeStatus, "error", "База черновика недоступна. Обновите дерево.");
+  }
+  await restoreNote(dialog.open);
   await checkSelectedPage();
 } catch (error) {
   renderResult({ state: "error", message: error.message });

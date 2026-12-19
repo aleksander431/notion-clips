@@ -207,11 +207,16 @@ button:disabled { opacity: .65; cursor: default; }
 
 #new-note, #attach { margin-right: auto; }
 #note-dialog textarea { resize: vertical; margin-top: 12px; }
-#attachments { max-height: 130px; overflow: auto; }
-#attachments div { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-#attachments img { width: 42px; height: 42px; object-fit: contain; }
-#attachments span { flex: 1; overflow-wrap: anywhere; font-size: 12px; }
-#attachments button { padding: 3px 8px; }
+:is(#attachments, .file-list) { max-height: 130px; overflow: auto; }
+:is(#attachments, .file-list) div { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+:is(#attachments, .file-list) img { width: 42px; height: 42px; object-fit: contain; }
+:is(#attachments, .file-list) span { flex: 1; overflow-wrap: anywhere; font-size: 12px; }
+:is(#attachments, .file-list) button { padding: 3px 8px; }
+.file-actions { display: flex; gap: 6px; margin-top: 5px; }
+.paste-record { flex: 1; border-style: dashed; }
+.paste-record[aria-pressed="true"] { border-style: solid; border-color: var(--green); background: var(--selected); color: var(--selected-text); }
+#paste-choices { display: grid; gap: 6px; max-height: 220px; overflow: auto; padding: 5px; margin: 8px -5px; }
+#paste-choices button { text-align: start; overflow-wrap: anywhere; }
 
 .popup dialog {
   width: calc(100% - 32px);

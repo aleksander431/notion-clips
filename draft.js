@@ -45,7 +45,40 @@ export async function clearDraft(revision) {
   return transact("readwrite", store => {
     const current = store.get("meta");
     current.onsuccess = () => {
-      if (!revision || current.result?.revision === revision) store.clear();
+      if (!revision) store.clear();
+      else if (current.result?.revision === revision) {
+        store.delete("meta");
+        store.delete("files");
+      }
+    };
+  });
+}
+
+export function readRecordDraft() {
+  return transact("readonly", store => {
+    const record = store.get("record");
+    const files = store.get("recordFiles");
+    return () => record.result && { ...record.result, attachments: files.result || {} };
+  });
+}
+
+export function saveRecordDraft({ attachments, ...record }, filesChanged) {
+  return transact("readwrite", store => {
+    store.put(record, "record");
+    if (filesChanged) store.put(attachments, "recordFiles");
+    store.transaction.commit();
+  });
+}
+
+export async function clearRecordDraft(revision) {
+  await openDrafts();
+  return transact("readwrite", store => {
+    const record = store.get("record");
+    record.onsuccess = () => {
+      if (record.result?.revision === revision) {
+        store.delete("record");
+        store.delete("recordFiles");
+      }
     };
   });
 }

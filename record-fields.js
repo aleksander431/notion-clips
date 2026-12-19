@@ -73,16 +73,162 @@ function controlFor(field, index) {
   } };
 }
 
-export function renderRecordFields(container, fields) {
-  const controls = fields.map((field, index) => ({ id: field.id, ...controlFor(field, index) }));
+export function renderRecordFields(container, fields, saved = {}, attachments = {}, pasteTarget) {
+  const fileFields = new Map();
+  const controls = fields.map((field, index) => {
+    if (field.type !== "files") return { id: field.id, ...controlFor(field, index) };
+    const element = document.querySelector("#record-file-field").content.firstElementChild.cloneNode(true);
+    const button = element.querySelector(".paste-record");
+    button.id = `paste-record-${index}`;
+    button.setAttribute("aria-label", "Вставить через Ctrl+V в поле " + field.name);
+    element.querySelector(".attach-record").setAttribute("aria-label", "Выбрать файлы для поля " + field.name);
+    const label = element.querySelector("label");
+    label.textContent = field.name;
+    label.htmlFor = button.id;
+    if (field.value?.length) {
+      const hint = element.querySelector("p");
+      hint.hidden = false;
+      hint.textContent = "Новые файлы заменят вложения шаблона в этом поле.";
+    }
+    fileFields.set(field.id, element);
+    return { id: field.id, element, read: () => null };
+  });
   container.replaceChildren(...controls.map((control) => control.element));
+  const uploads = bindAttachments(container, fileFields, attachments, pasteTarget);
   const initialValues = controls.map((control) => JSON.stringify(control.read()));
-  return () => {
+  const inputs = control => [...control.element.querySelectorAll("input, textarea")];
+  function snapshot(control) {
+    if (control.restore) return { value: control.read(), query: control.query() };
+    return inputs(control).map(input => input.type === "checkbox" ? input.checked : input.value);
+  }
+  const defaults = controls.map(control => JSON.stringify(snapshot(control)));
+  controls.forEach((control, index) => {
+    const draft = saved[control.id];
+    if (!draft || draft.type !== fields[index].type) return;
+    if (control.restore) control.restore(draft.data.value, draft.data.query);
+    else inputs(control).forEach((input, i) => {
+      if (input.type === "checkbox") input.checked = draft.data[i];
+      else input.value = draft.data[i];
+    });
+  });
+  function draftFields() {
+    const values = [];
+    controls.forEach((control, index) => {
+      const data = snapshot(control);
+      if (JSON.stringify(data) !== defaults[index]) values.push([control.id, { type: fields[index].type, data }]);
+    });
+    return Object.fromEntries(values);
+  }
+  function changes() {
     const changed = [];
     controls.forEach(({ id, read }, index) => {
       const value = read();
       if (JSON.stringify(value) !== initialValues[index]) changed.push([id, value]);
     });
     return Object.fromEntries(changed);
+  }
+  return { changes, draftFields, ...uploads };
+}
+
+function bindAttachments(container, fields, initial, savedTarget) {
+  let attachments = initial;
+  let targetId;
+  function select(id) {
+    targetId = id;
+    for (const [key, field] of fields) {
+      const button = field.querySelector(".paste-record");
+      button.setAttribute("aria-pressed", String(key === id));
+      button.textContent = key === id ? "✓ Вставить сюда · Ctrl+V" : "Вставить сюда · Ctrl+V";
+    }
+  }
+  select(fields.has(savedTarget) ? savedTarget : undefined);
+  function display(id) {
+    const list = fields.get(id).querySelector(".file-list");
+    list.replaceChildren();
+    (attachments[id] || []).forEach((file, index) => {
+      const row = document.createElement("div");
+      if (file.type.startsWith("image/")) {
+        const img = document.createElement("img");
+        img.alt = "";
+        const url = URL.createObjectURL(file);
+        img.onload = img.onerror = () => URL.revokeObjectURL(url);
+        img.src = url;
+        row.append(img);
+      }
+      const name = document.createElement("span");
+      name.textContent = file.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "secondary";
+      remove.textContent = "×";
+      remove.title = "Удалить " + file.name;
+      remove.setAttribute("aria-label", remove.title);
+      remove.onclick = () => update(id, attachments[id].filter((_, i) => i !== index));
+      row.append(name, remove);
+      list.append(row);
+    });
+  }
+  function update(id, files) {
+    attachments = { ...attachments, [id]: files };
+    if (!files.length) delete attachments[id];
+    display(id);
+    container.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function add(id, incoming) {
+    const batch = [...Object.values(attachments).flat(), ...incoming];
+    if (batch.some(file => !file.size)) return "Пустые файлы прикрепить нельзя.";
+    if (batch.length > 20 || batch.reduce((sum, file) => sum + file.size, 0) > 20 * 1024 ** 2) {
+      return "Лимит на запись — 20 файлов и 20 МиБ суммарно.";
+    }
+    update(id, [...(attachments[id] || []), ...incoming]);
+    return "";
+  }
+  for (const [id, element] of fields) {
+    const picker = element.querySelector("input");
+    const button = element.querySelector(".attach-record");
+    element.querySelector(".paste-record").onclick = () => {
+      select(id);
+      container.dispatchEvent(new Event("input", { bubbles: true }));
+      container.dispatchEvent(new CustomEvent("file-status", { detail: "" }));
+    };
+    button.onclick = () => picker.click();
+    picker.oninput = event => event.stopPropagation();
+    picker.onchange = () => {
+      const error = add(id, picker.files);
+      picker.value = "";
+      button.focus();
+      container.dispatchEvent(new CustomEvent("file-status", { detail: error }));
+    };
+    display(id);
+  }
+  return {
+    attachments: () => attachments,
+    pasteTarget: () => targetId,
+    paste(files) {
+      if (!fields.size) return "В базе нет поля для файлов.";
+      if (fields.size === 1) return add(fields.keys().next().value, files);
+      if (targetId) return add(targetId, files);
+      const dialog = document.querySelector("#paste-dialog");
+      const choices = dialog.querySelector("#paste-choices");
+      choices.replaceChildren();
+      for (const [id, element] of fields) {
+        const choice = document.createElement("button");
+        choice.type = "button";
+        choice.className = "secondary";
+        choice.textContent = element.querySelector("label").textContent;
+        choice.onclick = () => {
+          dialog.close();
+          select(id);
+          const error = add(id, files);
+          container.dispatchEvent(new CustomEvent("file-status", { detail: error }));
+          element.scrollIntoView({ block: "nearest" });
+        };
+        choices.append(choice);
+      }
+      dialog.querySelector(":scope > button").onclick = () => dialog.close();
+      dialog.onclose = () => choices.replaceChildren();
+      dialog.showModal();
+      return "";
+    }
   };
 }

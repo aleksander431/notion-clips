@@ -1,6 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendClip, excludeTemplates } from "../notion.js";
+import { appendClip, createPage, excludeTemplates, recordForm } from "../notion.js";
+
+test("Database attachments go to the selected files properties, leaving empty fields alone", async t => {
+  const properties = {
+    Name: { id: "title", type: "title" },
+    Screens: { id: "screens", type: "files" },
+    Documents: { id: "docs", type: "files" },
+    Other: { id: "other", type: "files" }
+  };
+  let page;
+  const names = [];
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    if (url.includes("/templates?")) return Response.json({ templates: [] });
+    if (url.endsWith("/data_sources/db")) return Response.json({ properties });
+    if (url.endsWith("/file_uploads")) return Response.json({ id: "upload-" + names.length });
+    if (url.endsWith("/send")) {
+      names.push(body.get("file").name);
+      return Response.json({ status: "uploaded" });
+    }
+    page = JSON.parse(body);
+    return Response.json({ id: "created" });
+  });
+  const form = await recordForm("mock", "db");
+  assert.deepEqual(form.fields.map(f => f.id), ["screens", "docs", "other"]);
+  await createPage("mock", { id: "db", kind: "database" }, "Test", {
+    templateId: form.templateId, changes: {},
+    attachments: {
+      screens: [new File(["a"], "a.png"), new File(["b"], "b.png")],
+      docs: [new File(["pdf"], "test.pdf")]
+    }
+  });
+  assert.deepEqual(names, ["a.png", "b.png", "test.pdf"]);
+  assert.deepEqual(page.properties.screens.files.map(file => file.file_upload.id), ["upload-0", "upload-1"]);
+  assert.deepEqual(page.properties.docs.files[0], {
+    type: "file_upload", name: "test.pdf", file_upload: { id: "upload-2" }
+  });
+  assert.equal(page.properties.other, undefined);
+});
 
 test("Template cache is refreshed for new records and after expiry", async t => {
   const fetch = t.mock.method(globalThis, "fetch", async () =>

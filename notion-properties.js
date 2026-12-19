@@ -1,7 +1,7 @@
 const editableTypes = new Set([
-  "rich_text", "number", "checkbox", "select", "status", "multi_select", "date", "url", "email", "phone_number"
+  "rich_text", "number", "checkbox", "select", "status", "multi_select", "date", "url", "email", "phone_number", "files"
 ]);
-const otherEditableTypes = new Set(["people", "relation", "files", "place", "verification"]);
+const otherEditableTypes = new Set(["people", "relation", "place", "verification"]);
 
 export function richText(content, url) {
   const text = { content };
@@ -30,6 +30,9 @@ export function recordFields(properties, defaults = {}) {
     const field = { name, id: property.id || name, type, value };
 
     switch (type) {
+      case "files":
+        field.value = (value || []).map(file => file.name);
+        break;
       case "rich_text":
         field.value = plainText(value);
         break;

@@ -38,6 +38,7 @@ export function createOptionControl(field, index) {
   let typedChoice = null;
 
   const element = document.createElement("div");
+  const changed = () => element.dispatchEvent(new Event("input", { bubbles: true }));
   element.className = "option-picker";
   if (isStatus) element.dataset.kind = "status";
   const label = textElement("label", "option-label", field.name);
@@ -101,6 +102,7 @@ export function createOptionControl(field, index) {
       remove.addEventListener("click", () => {
         selected = selected.filter((item) => item !== option);
         renderSelected();
+        changed();
         trigger.focus();
         showMenu();
       });
@@ -137,6 +139,7 @@ export function createOptionControl(field, index) {
     renderSelected();
     if (multiple) showMenu();
     else hideMenu();
+    changed();
   }
 
   function addRow(container, option, actionLabel) {
@@ -240,6 +243,7 @@ export function createOptionControl(field, index) {
           event.preventDefault();
           selected.pop();
           renderSelected();
+          changed();
           showMenu();
         }
         break;
@@ -250,6 +254,16 @@ export function createOptionControl(field, index) {
   const valueFor = (option) => option.id || { name: option.name };
   return {
     element,
+    query: () => isStatus ? "" : trigger.value,
+    restore(value, query) {
+      const values = multiple ? value : [value];
+      selected = values.filter(Boolean).map(item => typeof item === "string"
+        ? field.options.find(option => option.id === item)
+        : field.options.find(option => optionNameKey(option.name) === optionNameKey(item.name)) || item
+      ).filter(Boolean);
+      renderSelected();
+      if (!isStatus) trigger.value = query || "";
+    },
     read() {
       if (multiple) return selected.map(valueFor);
       return selected.length ? valueFor(selected[0]) : "";

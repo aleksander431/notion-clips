@@ -405,6 +405,19 @@ export async function createPage(token, parent, name, record) {
       throw new Error("Шаблон по умолчанию изменился. Откройте форму заново.");
     }
     overrides = recordPropertyOverrides(definition.properties, record?.changes);
+    for (const [id, files] of Object.entries(record?.attachments || {})) {
+      const property = Object.entries(definition.properties).find(([key, p]) => (p.id || key) === id);
+      if (property?.[1].type !== "files") throw new Error("Поле вложений изменилось. Проверьте настройки базы.");
+      const uploaded = [];
+      for (const file of files) {
+        try {
+          uploaded.push(await uploadFile(token, file.name, file));
+        } catch (error) {
+          throw new Error(`«${property[0]}» — ${file.name}. ${error.message}`);
+        }
+      }
+      if (uploaded.length) overrides[id] = { type: "files", files: uploaded };
+    }
     if (definition.template) template = { type: "template_id", template_id: definition.template.id };
   }
   const body = JSON.stringify({
@@ -418,7 +431,7 @@ export async function createPage(token, parent, name, record) {
   try {
     response = await request(token, "pages", { method: "POST", body, write: true });
   } catch (error) {
-    if (addsTag && [400, 403].includes(error.status)) {
+    if (addsTag && !Object.keys(record?.attachments || {}).length && [400, 403].includes(error.status)) {
       throw new Error("Notion отклонил новый тег. Проверьте название тега и право Update content у подключения к исходной базе.");
     }
     throw error;
@@ -427,7 +440,7 @@ export async function createPage(token, parent, name, record) {
   return { page: { id: page.id, name, parentId: parent.id }, defaultTemplate: Boolean(template) };
 }
 
-async function uploadBlock(token, filename, blob) {
+async function uploadFile(token, filename, blob) {
   const content_type = blob.type || "application/octet-stream";
   const upload = await request(token, "file_uploads", {
     method: "POST", write: true,
@@ -438,9 +451,13 @@ async function uploadBlock(token, filename, blob) {
   form.append("file", blob, filename);
   const sent = await request(token, `file_uploads/${uploadId}/send`, { method: "POST", write: true, body: form });
   if ((await sent.json()).status !== "uploaded") throw new Error("Notion не принял файл " + filename);
-  const image = /^image\/(jpeg|png|gif|webp|bmp|svg\+xml)$/.test(content_type);
-  const file = { type: "file_upload", file_upload: { id: uploadId } };
-  return image ? block("image", file) : block("file", { ...file, name: filename });
+  return { type: "file_upload", file_upload: { id: uploadId }, name: filename };
+}
+
+async function uploadBlock(token, filename, blob) {
+  const file = await uploadFile(token, filename, blob);
+  const image = /^image\/(jpeg|png|gif|webp|bmp|svg\+xml)$/.test(blob.type);
+  return image ? block("image", { type: file.type, file_upload: file.file_upload }) : block("file", file);
 }
 
 export async function appendClip(token, id, clip) {

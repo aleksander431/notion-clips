@@ -115,6 +115,25 @@
     </form>
   </dialog>
 
+  <template id="record-file-field">
+    <div class="record-files">
+      <label></label>
+      <div class="file-actions">
+        <button class="secondary paste-record" type="button" aria-pressed="false">Вставить сюда · Ctrl+V</button>
+        <button class="secondary icon-button attach-record" type="button" title="Выбрать файлы с компьютера">
+          <svg aria-hidden="true"><use href="#icon-attach"/></svg>
+        </button>
+      </div>
+      <input type="file" multiple hidden>
+      <div class="file-list"></div>
+      <p class="hint" hidden></p>
+    </div>
+  </template>
+  <dialog id="paste-dialog" aria-labelledby="paste-title">
+    <h2 id="paste-title">Куда вставить файлы?</h2>
+    <div id="paste-choices"></div>
+    <button class="secondary" type="button">Отмена</button>
+  </dialog>
   <dialog id="create-dialog" aria-labelledby="create-title">
     <form id="create-form">
       <h2 id="create-title">Новая подстраница</h2>

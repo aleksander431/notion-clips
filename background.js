@@ -1,6 +1,6 @@
 import { appendClip, createPage, discoverEntries, excludeTemplates, listTreeChildren, recordForm } from "./notion.js";
 import { STATE_VERSION } from "./extension-state.js";
-import { clearDraft, openDrafts, readDraft } from "./draft.js";
+import { clearDraft, clearRecordDraft, openDrafts, readDraft, readRecordDraft } from "./draft.js";
 
 const SETUP_MENU = "notion-choose-page";
 const SAVE_PREFIX = "notion-save:";
@@ -12,6 +12,7 @@ const menuScope = {
 let stateQueue = Promise.resolve();
 let captureQueue = Promise.resolve();
 let pendingNote;
+let pendingRecord;
 
 async function readState() {
   const data = await chrome.storage.local.get(["settings", "notionTree", "selectedPage", "lastClip"]);
@@ -288,6 +289,7 @@ async function handleMessage(message) {
   switch (message.type) {
     case "read-state":
       if (pendingNote) await pendingNote.catch(() => {});
+      if (pendingRecord) await pendingRecord.catch(() => {});
       return publicState(await readState());
     case "save-settings":
       return enqueueState((state) => refreshTree(state, message.token));
@@ -305,7 +307,24 @@ async function handleMessage(message) {
       return recordForm(state.settings.token, database.id);
     }
     case "create-record":
-      return enqueueState((state) => addPage(state, message.parentId, message.name, true, message.form));
+      if (pendingRecord) throw new Error("Запись уже создаётся.");
+      pendingRecord = enqueueState(async state => {
+        await openDrafts();
+        const draft = await readRecordDraft();
+        if (!draft || draft.revision !== message.revision || draft.databaseId !== message.parentId) {
+          throw new Error("Черновик записи изменился. Откройте форму заново.");
+        }
+        const result = await addPage(state, message.parentId, message.name, true, {
+          ...message.form, attachments: draft.attachments
+        });
+        if (message.revision) await clearRecordDraft(message.revision).catch(console.error);
+        return result;
+      });
+      try {
+        return await pendingRecord;
+      } finally {
+        pendingRecord = undefined;
+      }
     case "save-note":
       if (pendingNote) throw new Error("Заметка уже отправляется.");
       pendingNote = sendDraft(message);
