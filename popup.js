@@ -86,14 +86,16 @@ function entriesById() {
 function updateActions() {
   const hasDatabase = databasesForCreation().length > 0;
   refresh.disabled = busy;
-  save.disabled = busy || saving || Boolean(activeDatabaseId) || !state.selectedPage || !canSaveTab;
-  newNote.disabled = !draftReady || busy || saving || Boolean(activeDatabaseId) || !state.selectedPage;
-  add.disabled = busy || (!state.selectedPage && !hasDatabase);
+  const target = activeDatabaseId ? entriesById().get(activeDatabaseId) : state.selectedPage;
+  const filteredOut = !target?.name.toLowerCase().includes(search.value.trim().toLowerCase());
+  save.disabled = busy || saving || Boolean(activeDatabaseId) || filteredOut || !canSaveTab;
+  newNote.disabled = !draftReady || busy || saving || (!resumeDraft && !draftReadFailed && (Boolean(activeDatabaseId) || filteredOut));
+  add.disabled = busy || filteredOut || (!state.selectedPage && !hasDatabase);
   const action = hasDatabase ? "Новая запись в базе" : "Новая подстраница";
   add.dataset.kind = hasDatabase ? "database" : "page";
   add.setAttribute("aria-label", action);
   add.title = action;
-  save.title = activeDatabaseId || !state.selectedPage
+  save.title = activeDatabaseId || filteredOut
     ? "Выберите страницу или запись для сохранения"
     : "Сохранить вкладку в Notion";
   if (!canSaveTab) save.title = "Эту вкладку нельзя сохранить";
@@ -327,20 +329,48 @@ const files = new Set();
 let draftReady = false;
 let draftReadFailed = false;
 let revision;
-let notePage;
+let resumeDraft = false;
+let timer;
+let writing;
+let filesDirty = false;
+const noteTarget = document.querySelector("#note-target");
+const draftStatus = document.querySelector("#draft-status");
 
 function draftError() {
-  setStatus(noteStatus, "error", "Не удалось сохранить черновик. Не закрывайте окно до отправки.");
+  setStatus(draftStatus, "error", "Не удалось сохранить черновик. Не закрывайте окно, попробуйте снова.");
 }
 
 function rememberNote(withFiles = false) {
+  clearTimeout(timer);
+  timer = undefined;
+  filesDirty ||= withFiles;
   revision = crypto.randomUUID();
-  const meta = { revision, pageId: notePage.id, text: noteText.value,
+  const meta = { revision, pageId: noteTarget.value, text: noteText.value,
     start: noteText.selectionStart, end: noteText.selectionEnd };
-  return saveDraft(meta, withFiles ? [...files] : undefined).catch(draftError);
+  setStatus(draftStatus, "pending", "Сохраняем черновик…");
+  writing = saveDraft(meta, filesDirty ? [...files] : undefined).then(() => {
+    if (revision === meta.revision) {
+      filesDirty = false;
+      if (!timer) setStatus(draftStatus, "success", "Черновик сохранён");
+    }
+    return true;
+  }, () => {
+    if (revision === meta.revision) draftError();
+    return false;
+  });
+  return writing;
 }
 
-noteText.oninput = () => rememberNote();
+noteText.oninput = () => {
+  setStatus(draftStatus, "pending", "Сохраняем черновик…");
+  timer ??= setTimeout(() => rememberNote(), 180);
+};
+noteTarget.onchange = () => rememberNote();
+function flushNote() {
+  if (timer && noteDialog.open) rememberNote();
+}
+window.addEventListener("pagehide", flushNote);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushNote(); });
 
 async function restoreNote() {
   let stage = "Открытие хранилища";
@@ -348,22 +378,20 @@ async function restoreNote() {
   try {
     await openDrafts();
     stage = "Чтение черновика";
+    await writing;
     const draft = await readDraft();
+    resumeDraft = Boolean(draft);
     if (!draft) {
       draftReadFailed = false;
       return;
     }
     if (!state.configured) return;
     stage = "Восстановление заметки";
-    notePage = state.notionTree?.pages.find(page => page.id === draft.pageId);
-    if (!notePage) {
-      setStatus(treeStatus, "error", "Страница черновика недоступна. Обновите дерево перед открытием заметки.");
-      return;
-    }
     revision = draft.revision;
     noteText.value = draft.text;
     attachFiles(draft.files, true);
-    openNote();
+    openNote(draft.pageId);
+    if (!noteTarget.value) setStatus(noteStatus, "error", "Исходная страница недоступна. Выберите другую страницу для заметки.");
     noteText.setSelectionRange(draft.start, draft.end);
     draftReadFailed = false;
   } catch (error) {
@@ -375,21 +403,26 @@ async function restoreNote() {
   }
 }
 
-function openNote() {
-  document.querySelector("#note-target").textContent = pagePath(notePage, entriesById()).map(p => p.name).join(" / ");
+function openNote(pageId) {
+  const byId = entriesById();
+  noteTarget.replaceChildren(new Option("Выберите страницу или запись", ""));
+  for (const page of state.notionTree?.pages || []) {
+    noteTarget.add(new Option(pagePath(page, byId).map(p => p.name).join(" / "), page.id));
+  }
+  noteTarget.value = pageId;
+  if (!noteTarget.value) noteTarget.selectedIndex = 0;
   noteDialog.showModal();
   noteText.focus();
 }
 
 newNote.addEventListener("click", () => {
-  if (draftReadFailed) {
+  if (draftReadFailed || resumeDraft) {
     draftReady = false;
     updateActions();
     setStatus(treeStatus, "");
     return restoreNote();
   }
-  notePage = state.selectedPage;
-  openNote();
+  openNote(state.selectedPage.id);
   rememberNote(true);
 });
 
@@ -440,44 +473,56 @@ noteDialog.onpaste = event => {
   event.preventDefault();
   attachFiles(event.clipboardData.files);
 };
-document.querySelector("#cancel-note").onclick = () => {
-  clearDraft(revision).catch(draftError);
-  noteDialog.close();
+document.querySelector("#cancel-note").onclick = async () => {
+  clearTimeout(timer);
+  timer = undefined;
+  noteFields.disabled = true;
+  try {
+    await writing;
+    await clearDraft(revision);
+    resumeDraft = false;
+    noteDialog.close();
+  } catch {
+    setStatus(noteStatus, "error", "Не удалось удалить черновик.");
+  } finally {
+    noteFields.disabled = false;
+  }
 };
-noteDialog.oncancel = event => {
+noteDialog.oncancel = async event => {
   event.preventDefault();
-  if (!noteFields.disabled) document.querySelector("#cancel-note").click();
+  if (noteFields.disabled) return;
+  noteFields.disabled = true;
+  if (await rememberNote()) {
+    resumeDraft = true;
+    noteDialog.close();
+    setStatus(treeStatus, "success", "Черновик сохранён. Нажмите карандаш, чтобы продолжить.");
+  }
+  noteFields.disabled = false;
 };
 noteDialog.onclose = () => {
   for (const image of attachments.querySelectorAll("img")) URL.revokeObjectURL(image.src);
   attachments.replaceChildren();
   files.clear();
   noteForm.reset();
+  filesDirty = false;
+  setStatus(draftStatus, "");
   setStatus(noteStatus, "");
+  updateActions();
 };
-
-function encodeFile(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve({ name: file.name, data: reader.result });
-    reader.onerror = () => reject(new Error("Не удалось прочитать " + file.name));
-    reader.readAsDataURL(file);
-  });
-}
 
 noteForm.onsubmit = async event => {
   event.preventDefault();
   if (noteFields.disabled) return;
   const text = noteText.value.trim();
+  if (!noteTarget.value) return setStatus(noteStatus, "error", "Выберите страницу для заметки.");
   if (!text && !files.size) return setStatus(noteStatus, "error", "Введите текст или прикрепите файл.");
   noteFields.disabled = true;
   setStatus(noteStatus, "pending", "Сохраняем в Notion…");
   try {
-    const result = await command("save-note", {
-      id: notePage.id, revision, text, files: await Promise.all([...files].map(encodeFile))
-    });
+    if (!await rememberNote()) throw new Error("Не удалось записать заметку. Проверьте свободное место.");
+    const result = await command("save-note", { id: noteTarget.value, revision });
     if (!result.ok) throw new Error(result.error);
-    await clearDraft(revision).catch(console.error);
+    resumeDraft = false;
     noteDialog.close();
     setStatus(treeStatus, "success", "Заметка добавлена.");
   } catch (error) {

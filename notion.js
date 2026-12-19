@@ -110,11 +110,26 @@ async function request(token, path, options = {}, retryRead = true) {
     401: "Notion не принял токен. Проверьте его в настройках расширения.",
     403: "Проверьте права Read content и Insert content у подключения в Notion.",
     404: "Страница недоступна. Проверьте адрес и предоставьте подключению доступ к странице.",
-    429: "Notion получил слишком много запросов. Подождите несколько секунд и попробуйте снова."
+    413: "Файл или запрос слишком большой. Уменьшите размер вложения.",
+    415: "Notion не поддерживает этот формат файла.",
+    429: "Слишком много запросов к Notion. Повторите позже."
   };
+  if (response.status === 400 && path.startsWith("file_uploads")) {
+    const detail = await response.json().catch(() => null);
+    errorMessages[400] = /size|bytes|too large/i.test(detail?.message || "")
+      ? errorMessages[413] : "Notion отклонил файл. Проверьте формат, имя и ограничения тарифа.";
+  }
+  const delay = Number(response.headers.get("Retry-After"));
+  if (response.status === 429 && delay > 0) errorMessages[429] = `Лимит запросов Notion. Повторите через ${Math.ceil(delay)} с.`;
   if (write && response.status >= 500) {
     const detail = await response.json().catch(() => null);
-    if (method === "PATCH" && detail?.additional_data?.committed_child_ids?.length) return response;
+    const ids = detail?.additional_data?.committed_child_ids;
+    if (method === "PATCH" && Array.isArray(ids) && ids.length) {
+      const expected = JSON.parse(body).children.length;
+      const count = new Set(ids).size;
+      if (count === expected) return response;
+      throw new Error(`Notion подтвердил блоков: ${count} из ${expected}. Проверьте страницу, чтобы не создать дубликаты.`);
+    }
     if (method === "POST" && detail?.additional_data?.committed_resource_id) {
       return Response.json({ id: detail.additional_data.committed_resource_id });
     }
@@ -289,20 +304,54 @@ async function defaultTemplate(token, sourceId) {
   }
 }
 
-export async function excludeTemplates(token, entries, sources) {
+export async function excludeTemplates(token, entries, sources, previous = {}, known = new Map()) {
   const key = id => id.replaceAll("-", "").toLowerCase();
   const hidden = new Set();
-  for (const source of sources) {
+  const cache = {};
+  const changed = new Set();
+  for (const entry of entries.values()) {
+    if (entry.kind === "database" || (known.has(entry.id) && known.get(entry.id).parentId === entry.parentId)) continue;
+    if (!previous[entry.parentId]?.ids.includes(key(entry.id))) changed.add(entry.parentId);
+  }
+  const queue = [...sources].values();
+  let nextStart = 0;
+  let failed = false;
+  async function load(source) {
+    const saved = previous[source];
+    if (saved && !changed.has(source) && Date.now() < saved.expires) {
+      cache[source] = saved;
+      return;
+    }
+    const ids = [];
     try {
-      for await (const template of templates(token, source)) hidden.add(key(template.id));
+      const now = Date.now();
+      const start = Math.max(now, nextStart);
+      nextStart = start + 350;
+      if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
+      if (failed) return;
+      for await (const template of templates(token, source)) ids.push(key(template.id));
+      cache[source] = { ids, expires: Date.now() + 300_000 };
     } catch (error) {
-      if (!unavailable(error)) throw error;
+      if (!unavailable(error)) {
+        failed = true;
+        throw error;
+      }
+      if (saved) cache[source] = saved;
       // A shared page may be readable even when its database is inaccessible.
     }
   }
+  async function worker() {
+    for (const source of queue) {
+      if (failed) return;
+      await load(source);
+    }
+  }
+  await Promise.all([worker(), worker()]);
+  for (const item of Object.values(cache)) for (const id of item.ids) hidden.add(id);
   for (const id of entries.keys()) {
     if (hidden.has(key(id))) entries.delete(id);
   }
+  return cache;
 }
 
 async function recordDefinition(token, id) {
@@ -399,10 +448,12 @@ export async function appendClip(token, id, clip) {
   if (clip.kind === "note") {
     const chunks = clip.text.match(/[\s\S]{1,1000}/gu);
     if (chunks) children.push(block("paragraph", { rich_text: chunks.map(chunk => richText(chunk)) }));
-    for (const { name, data } of clip.files) {
-      if (!data.startsWith("data:")) throw new Error("Ошибка чтения файла.");
-      const blob = await (await fetch(data)).blob();
-      children.push(await uploadBlock(token, name, blob));
+    for (const file of clip.files) {
+      try {
+        children.push(await uploadBlock(token, file.name, file));
+      } catch (error) {
+        throw new Error(`«${file.name}» — ${error.message}`);
+      }
     }
   } else {
     if (clip.kind === "frame") {

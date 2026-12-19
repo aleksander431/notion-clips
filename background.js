@@ -1,6 +1,6 @@
 import { appendClip, createPage, discoverEntries, excludeTemplates, listTreeChildren, recordForm } from "./notion.js";
 import { STATE_VERSION } from "./extension-state.js";
-import { clearDraft } from "./draft.js";
+import { clearDraft, openDrafts, readDraft } from "./draft.js";
 
 const SETUP_MENU = "notion-choose-page";
 const SAVE_PREFIX = "notion-save:";
@@ -111,8 +111,10 @@ async function refreshTree(state, newToken = "", expanded = []) {
   for (const entry of entries.values()) {
     if (entry.kind === "database") sources.add(entry.id);
   }
-  await excludeTemplates(token, entries, sources);
+  const cache = sameConnection ? state.notionTree?.templateCache : undefined;
+  const templateCache = await excludeTemplates(token, entries, sources, cache, known);
   const notionTree = splitTree(entries.values(), loadedParents);
+  notionTree.templateCache = templateCache;
   const selectedPage = notionTree.pages.find((page) => page.id === previous?.id) || null;
   const settings = { token };
   if (!sameConnection) await clearDraft();
@@ -148,8 +150,15 @@ async function expandPage(state, id) {
   const children = await listTreeChildren(state.settings.token, parent);
   const entries = new Map(treeEntries(state.notionTree).map((entry) => [entry.id, entry]));
   for (const child of children) entries.set(child.id, child);
-  if (parent.kind === "database") await excludeTemplates(state.settings.token, entries, [id]);
+  const cache = state.notionTree.templateCache || {};
+  if (parent.kind === "database") {
+    const known = new Map(state.notionTree.pages.map(page => [page.id, page]));
+    const updated = await excludeTemplates(state.settings.token, entries, [id], cache, known);
+    delete cache[id];
+    Object.assign(cache, updated);
+  }
   const notionTree = splitTree(entries.values(), [...state.notionTree.loadedParents, id]);
+  notionTree.templateCache = cache;
   return commitTree(state, notionTree, notionTree.pages.find((page) => page.id === state.selectedPage?.id) || null);
 }
 
@@ -266,6 +275,15 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
+async function sendDraft(message) {
+  await openDrafts();
+  const draft = await readDraft();
+  if (!draft || !message.revision || draft.revision !== message.revision || draft.pageId !== message.id) {
+    throw new Error("Черновик изменился. Откройте заметку заново и проверьте содержимое.");
+  }
+  return capture(draft.pageId, { kind: "note", text: draft.text.trim(), files: draft.files, revision: draft.revision });
+}
+
 async function handleMessage(message) {
   switch (message.type) {
     case "read-state":
@@ -289,7 +307,8 @@ async function handleMessage(message) {
     case "create-record":
       return enqueueState((state) => addPage(state, message.parentId, message.name, true, message.form));
     case "save-note":
-      pendingNote = capture(message.id, { kind: "note", text: message.text, files: message.files, revision: message.revision });
+      if (pendingNote) throw new Error("Заметка уже отправляется.");
+      pendingNote = sendDraft(message);
       try {
         return await pendingNote;
       } finally {

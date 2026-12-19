@@ -1,12 +1,14 @@
 let db;
 
 export function openDrafts() {
+  if (db) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("notion-clips-drafts", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("draft");
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       db = request.result;
+      db.onclose = () => { db = undefined; };
       resolve();
     };
   });
@@ -33,6 +35,8 @@ export function saveDraft(meta, files) {
   return transact("readwrite", store => {
     if (files) store.put(files, "files");
     store.put(meta, "meta");
+    // A popup may be destroyed before IndexedDB's automatic commit.
+    store.transaction.commit();
   });
 }
 
