@@ -19,6 +19,36 @@
       </div>
     </header>
 
+    <form id="settings-form">
+      <fieldset id="fields" disabled>
+        <section class="panel" aria-labelledby="connection-title">
+          <h2 id="connection-title">Подключение Notion</h2>
+          <p class="hint" id="connection-state">Нет подключения</p><details id="help-connect" open><summary>Как подключить Notion</summary>
+          <p>Создайте внутреннее подключение с правами <strong>Read content</strong> и <strong>Insert content</strong>. В разделе <strong>Content access</strong> откройте ему доступ к нужным разделам. В окошке расширения появятся эти страницы и их подстраницы.</p>
+          <p><a href="https://app.notion.com/developers/connections" target="_blank" rel="noopener noreferrer">Открыть подключения Notion ↗</a></p>
+          </details><label for="token">Токен подключения</label>
+          <input type="password" id="token" placeholder="Вставьте токен из Notion" autocomplete="off" spellcheck="false" aria-describedby="token-hint">
+          <p id="token-hint" class="hint">Хранится локально в профиле браузера.</p>
+        </section>
+
+        <button class="primary" id="save-settings">Подключить Notion</button>
+        <button type="button" id="disconnect" class="secondary" hidden>Отключить</button>
+      </fieldset>
+      <p class="status" id="form-status" role="status" hidden></p>
+      <button class="primary reload-extension" id="reload-extension" type="button" hidden>Перезагрузить расширение</button>
+    </form>
+    <section class="panel">
+      <h2>После сохранения</h2>
+      <label for="after-save">Действие в окне расширения</label>
+      <select id="after-save"><option value="notice">Показать результат и ссылку</option><option value="close">Закрыть окно</option><option value="open">Открыть страницу в Notion</option></select>
+    </section>
+    <section class="panel" id="snip-settings" hidden>
+      <h2>Снимки экрана</h2>
+      <p>По умолчанию можно выделить область вкладки. Для снимка любого окна установите компонент Windows по <a href="https://github.com/aleksander431/notion-clips#системные-ножницы-windows" target="_blank" rel="noopener noreferrer">инструкции в README</a>.</p>
+      <p class="hint">ID расширения <code id="extension-id"></code> <button type="button" class="secondary" id="copy-id">Копировать ID</button></p>
+      <button class="secondary" id="toggle-snip" type="button">Включить «Ножницы» Windows</button>
+      <p class="status" id="snip-status" role="status" hidden></p>
+    </section>
     <section class="panel" aria-labelledby="theme-title">
       <h2 id="theme-title">Тема оформления</h2>
       <fieldset id="theme-switch" class="theme-switch" aria-labelledby="theme-title" disabled>
@@ -29,22 +59,7 @@
       <div class="status" id="theme-status" role="status" data-state="error" hidden></div>
     </section>
 
-    <form id="settings-form">
-      <fieldset id="fields" disabled>
-        <section class="panel" aria-labelledby="connection-title">
-          <h2 id="connection-title">Подключение Notion</h2>
-          <p>Создайте внутреннее подключение с правами <strong>Read content</strong> и <strong>Insert content</strong>. В разделе <strong>Content access</strong> откройте ему доступ к нужным разделам. В окошке расширения появятся эти страницы и их подстраницы.</p>
-          <p><a href="https://app.notion.com/developers/connections" target="_blank" rel="noopener noreferrer">Открыть подключения Notion ↗</a></p>
-          <label for="token">Токен подключения</label>
-          <input type="password" id="token" placeholder="Вставьте токен из Notion" autocomplete="off" spellcheck="false" aria-describedby="token-hint">
-          <p id="token-hint" class="hint">Хранится локально в профиле браузера.</p>
-        </section>
-
-        <button class="primary" id="save-settings">Подключить Notion</button>
-      </fieldset>
-      <p class="status" id="form-status" role="status" hidden></p>
-      <button class="primary reload-extension" id="reload-extension" type="button" hidden>Перезагрузить расширение</button>
-    </form>
+    <section class="panel"><h2>О расширении</h2><p id="version"></p></section>
   </main>
 
 </body>

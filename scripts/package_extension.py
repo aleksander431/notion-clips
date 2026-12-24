@@ -37,6 +37,7 @@ def main():
             parser.error(f"Invalid manifest asset: {path}")
 
     files = required | set(ROOT.glob("*.js")) | set(ROOT.glob("*.css"))
+    files.update([ROOT / "windows" / "Snip.cs", ROOT / "windows" / "install.ps1"])
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
     archive = output / "notion-clips.zip"

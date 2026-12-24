@@ -1,5 +1,7 @@
-import { appendClip, createPage, discoverEntries, excludeTemplates, listTreeChildren, recordForm } from "./notion.js";
+import { deliver, summaries, removeJob, resetJournal, getJob } from "./journal.js";
+import { workspaceName, appendClip, createPage, discoverEntries, excludeTemplates, listTreeChildren, recordForm } from "./notion.js";
 import { STATE_VERSION } from "./extension-state.js";
+import { startPicker } from "./capture.js";
 import { clearDraft, clearRecordDraft, openDrafts, readDraft, readRecordDraft } from "./draft.js";
 
 const SETUP_MENU = "notion-choose-page";
@@ -10,7 +12,7 @@ const menuScope = {
   documentUrlPatterns: ["https://*/*", "http://*/*"]
 };
 let stateQueue = Promise.resolve();
-let captureQueue = Promise.resolve();
+
 let pendingNote;
 let pendingRecord;
 
@@ -59,7 +61,7 @@ function initialize() {
 }
 
 function publicState({ settings, notionTree, selectedPage }) {
-  return { stateVersion: STATE_VERSION, configured: Boolean(settings.token), notionTree, selectedPage };
+  return { stateVersion: STATE_VERSION, pickerVersion: 2, workspace: settings.workspace, configured: Boolean(settings.token), notionTree, selectedPage };
 }
 
 function treeEntries(tree) {
@@ -101,7 +103,7 @@ async function refreshTree(state, newToken = "", expanded = []) {
     if (!parent) continue;
     try {
       const children = await listTreeChildren(token, parent);
-      for (const child of children) entries.set(child.id, child);
+      for (const child of children) entries.set(child.id, {...child, icon:child.icon || entries.get(child.id)?.icon});
       loadedParents.push(id);
     } catch (error) {
       if (error.status !== 403 && error.status !== 404) throw error;
@@ -117,8 +119,8 @@ async function refreshTree(state, newToken = "", expanded = []) {
   const notionTree = splitTree(entries.values(), loadedParents);
   notionTree.templateCache = templateCache;
   const selectedPage = notionTree.pages.find((page) => page.id === previous?.id) || null;
-  const settings = { token };
-  if (!sameConnection) await clearDraft();
+  const settings = { token, workspace: sameConnection ? state.settings.workspace : "" };
+  if (!sameConnection) await clearPersonalData();
   await chrome.storage.local.set({ settings, notionTree, selectedPage, ...(!sameConnection && { lastClip: null }) });
   await rebuildMenu(selectedPage);
   return publicState({ settings, notionTree, selectedPage });
@@ -150,7 +152,7 @@ async function expandPage(state, id) {
 
   const children = await listTreeChildren(state.settings.token, parent);
   const entries = new Map(treeEntries(state.notionTree).map((entry) => [entry.id, entry]));
-  for (const child of children) entries.set(child.id, child);
+  for (const child of children) entries.set(child.id, {...child, icon:child.icon || entries.get(child.id)?.icon});
   const cache = state.notionTree.templateCache || {};
   if (parent.kind === "database") {
     const known = new Map(state.notionTree.pages.map(page => [page.id, page]));
@@ -242,24 +244,84 @@ async function captureFrame(id, tab, frameId = 0, src = "") {
   }
 }
 
-async function capture(id, clip) {
-  const state = await readState();
-  const page = findPage(state, id);
-  const result = captureQueue.then(async () => {
+async function clearPersonalData() {
+  await clearDraft();
+  await resetJournal();
+  const keys = Object.keys(await chrome.storage.local.get(null));
+  await chrome.storage.local.remove(keys.filter(k => k.startsWith("layout:") || k === "treeView"));
+}
+
+function sendJob(state, job) {
+  const {id, payload} = job;
+  if (payload.clip) {
+    findPage(state,id);
+    const clip = {...payload.clip, progress:uploadProgress("note",payload.clip.files?.length || 0)};
+    return appendClip(state.settings.token,id,clip).then(() => ({ok:true}));
+  }
+  const {name,form} = payload;
+  return addPage(state,id,name,!!form,form && {...form,progress:uploadProgress("record",Object.values(form.attachments).flat().length)});
+}
+
+async function submitJob(state,id,payload) {
+  const {clip,form,name} = payload;
+  const parent = form ? findDatabase(state,id) : findPage(state,id);
+  const job = {key:crypto.randomUUID(), time:Date.now(), id, payload,
+    kind:clip?.kind || (form ? "record" : "subpage"),
+    title:name || clip?.title || clip?.text?.split("\n")[0].slice(0,80) || parent.name, destination:parent.name,
+    count:clip?.files?.length || Object.values(form?.attachments || {}).flat().length};
+  return deliver(job, item => sendJob(state,item));
+}
+
+function capture(id, clip) {
+  return enqueueState(async state => {
+    const page = findPage(state,id);
     try {
-      await showStatus("pending", `Сохраняем в «${page.name}»…`, id);
-      await appendClip(state.settings.token, id, clip);
+      await showStatus("pending", "Сохраняем в «" + page.name + "»…", id);
+      const result = await submitJob(state,id,{clip});
       if (clip.kind === "note" && clip.revision) await clearDraft(clip.revision).catch(console.error);
-      await showStatus("success", `Сохранено в «${page.name}».`, id);
-      return { ok: true };
+      await showStatus(result.queued ? "error" : "success", result.message || "Сохранено в «" + page.name + "».", id);
+      return result;
     } catch (error) {
       await showStatus("error", error.message, id);
-      return { ok: false, error: error.message };
+      return {error:error.message};
     }
   });
-  captureQueue = result.catch(console.error);
+}
+
+async function retryJob(state,key,automatic=false) {
+  const job = await getJob(key);
+  if (!job?.payload || (automatic && job.status !== "waiting")) throw new Error("Задание уже обработано.");
+  const result = await deliver(job, item => sendJob(state,item));
+  if (!result.queued) await showStatus("success","Отправлено из очереди.", result.createdPage?.id || job.id);
   return result;
 }
+
+function checkQueue() {
+  return enqueueState(async state => {
+    if (!state.settings.token || !navigator.onLine || !(await chrome.storage.local.get("autoSend")).autoSend) return;
+    for (const job of (await summaries()).reverse()) {
+      if (job.status === "waiting") await retryJob(state,job.key,true);
+    }
+  });
+}
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === "outbox") checkQueue().catch(console.error);
+});
+chrome.alarms.get("outbox").then(alarm => {
+  if (!alarm) chrome.alarms.create("outbox",{periodInMinutes:1});
+});
+
+chrome.commands.onCommand.addListener(async (action,tab) => {
+  if (!tab) return;
+  if (action === "save") {
+    const {selectedPage} = await readState();
+    if (selectedPage && /^https?:/.test(tab.url)) return capture(selectedPage.id,{kind:"page",value:tab.url,title:tab.title});
+  }
+  const handled = await chrome.runtime.sendMessage({type:"panel-shortcut",windowId:tab.windowId,action}).catch(() => false);
+  if (handled) return;
+  await chrome.storage.session.set({shortcut:{action,tabId:tab.id,time:Date.now()}});
+  await chrome.action.openPopup({windowId:tab.windowId});
+});
 
 chrome.runtime.onInstalled.addListener(initialize);
 chrome.runtime.onStartup.addListener(initialize);
@@ -276,6 +338,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
+function uploadProgress(kind, total) {
+  let done = 0;
+  return () => chrome.storage.local.set({uploadProgress: {kind, done: ++done, total}}).catch(console.error);
+}
+
 async function sendDraft(message) {
   await openDrafts();
   const draft = await readDraft();
@@ -287,12 +354,33 @@ async function sendDraft(message) {
 
 async function handleMessage(message) {
   switch (message.type) {
+    case "journal": return {items:await summaries()};
+    case "retry-job": return enqueueState(state => retryJob(state,message.key));
+    case "delete-job": return enqueueState(async () => {
+      await removeJob(message.key);
+      return {};
+    });
+    case "start-picker":
+      return startPicker(message);
     case "read-state":
       if (pendingNote) await pendingNote.catch(() => {});
       if (pendingRecord) await pendingRecord.catch(() => {});
       return publicState(await readState());
+    case "disconnect":
+      return enqueueState(async () => {
+        await clearPersonalData();
+        await chrome.storage.local.remove(["settings","selectedPage","notionTree","lastClip","uploadProgress"]);
+        await rebuildMenu(null);
+        return {};
+      });
     case "save-settings":
-      return enqueueState((state) => refreshTree(state, message.token));
+      return enqueueState(async state => {
+        const result = await refreshTree(state, message.token);
+        const token = message.token.trim() || state.settings.token;
+        const workspace = await workspaceName(token).catch(() => result.workspace);
+        await chrome.storage.local.set({settings:{token, workspace}});
+        return { ...result, workspace };
+      });
     case "refresh-tree":
       return enqueueState((state) => refreshTree(state, "", message.expanded));
     case "expand-page":
@@ -300,7 +388,7 @@ async function handleMessage(message) {
     case "select-page":
       return enqueueState((state) => commitTree(state, state.notionTree, findPage(state, message.id)));
     case "create-page":
-      return enqueueState((state) => addPage(state, message.parentId, message.name));
+      return enqueueState((state) => submitJob(state, message.parentId, {name:message.name}));
     case "read-record-form": {
       const state = await readState();
       const database = findDatabase(state, message.id);
@@ -314,8 +402,8 @@ async function handleMessage(message) {
         if (!draft || draft.revision !== message.revision || draft.databaseId !== message.parentId) {
           throw new Error("Черновик записи изменился. Откройте форму заново.");
         }
-        const result = await addPage(state, message.parentId, message.name, true, {
-          ...message.form, attachments: draft.attachments
+        const result = await submitJob(state,message.parentId,{
+          name:message.name, form:{...message.form, attachments:draft.attachments}
         });
         if (message.revision) await clearRecordDraft(message.revision).catch(console.error);
         return result;

@@ -1,3 +1,4 @@
+import { previewFiles } from "./extras.js";
 import { createOptionControl } from "./record-options.js";
 
 function createInput(type, value) {
@@ -81,10 +82,12 @@ export function renderRecordFields(container, fields, saved = {}, attachments = 
     const button = element.querySelector(".paste-record");
     button.id = `paste-record-${index}`;
     button.setAttribute("aria-label", "Вставить через Ctrl+V в поле " + field.name);
+    for (const action of element.querySelectorAll(".crop-record,.images-record")) {
+      action.dataset.field = field.id;
+      action.setAttribute("aria-label", action.title + " — " + field.name);
+    }
     element.querySelector(".attach-record").setAttribute("aria-label", "Выбрать файлы для поля " + field.name);
-    const label = element.querySelector("label");
-    label.textContent = field.name;
-    label.htmlFor = button.id;
+    element.querySelector(".file-label").textContent = field.name;
     if (field.value?.length) {
       const hint = element.querySelector("p");
       hint.hidden = false;
@@ -96,7 +99,8 @@ export function renderRecordFields(container, fields, saved = {}, attachments = 
   container.replaceChildren(...controls.map((control) => control.element));
   const uploads = bindAttachments(container, fileFields, attachments, pasteTarget);
   const initialValues = controls.map((control) => JSON.stringify(control.read()));
-  const inputs = control => [...control.element.querySelectorAll("input, textarea")];
+  // Files are stored in attachments. Never snapshot or restore the browser's fake path.
+  const inputs = control => [...control.element.querySelectorAll('input:not([type="file"]), textarea')];
   function snapshot(control) {
     if (control.restore) return { value: control.read(), query: control.query() };
     return inputs(control).map(input => input.type === "checkbox" ? input.checked : input.value);
@@ -127,7 +131,11 @@ export function renderRecordFields(container, fields, saved = {}, attachments = 
     });
     return Object.fromEntries(changed);
   }
-  return { changes, draftFields, ...uploads };
+  function setDefault(id,value) {
+    const control = controls.find(c => c.id === id);
+    if (control?.restore && !control.read() && !control.query()) control.restore(value,"");
+  }
+  return { changes, draftFields, setDefault, ...uploads };
 }
 
 function bindAttachments(container, fields, initial, savedTarget) {
@@ -138,7 +146,7 @@ function bindAttachments(container, fields, initial, savedTarget) {
     for (const [key, field] of fields) {
       const button = field.querySelector(".paste-record");
       button.setAttribute("aria-pressed", String(key === id));
-      button.textContent = key === id ? "✓ Вставить сюда · Ctrl+V" : "Вставить сюда · Ctrl+V";
+      button.title = key === id ? "Снять выбор для Ctrl+V" : "Выбрать для вставки через Ctrl+V";
     }
   }
   select(fields.has(savedTarget) ? savedTarget : undefined);
@@ -147,24 +155,44 @@ function bindAttachments(container, fields, initial, savedTarget) {
     list.replaceChildren();
     (attachments[id] || []).forEach((file, index) => {
       const row = document.createElement("div");
-      if (file.type.startsWith("image/")) {
+      const size = file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + " МиБ" : Math.ceil(file.size / 1024) + " КиБ";
+      row.title = file.name + " · " + size;
+      const image = file.type.startsWith("image/");
+      const tile = document.createElement(image ? "button" : "span");
+      tile.className = "file-tile";
+      const extension = file.name.match(/\.([a-z0-9]{1,7})$/i);
+      tile.textContent = extension ? extension[1].toUpperCase() : "Файл";
+      if (image) {
+        tile.type = "button";
+        tile.setAttribute("aria-label", "Просмотреть " + row.title);
         const img = document.createElement("img");
         img.alt = "";
         const url = URL.createObjectURL(file);
-        img.onload = img.onerror = () => URL.revokeObjectURL(url);
+        img.onload = () => URL.revokeObjectURL(url);
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          img.remove();
+        };
         img.src = url;
-        row.append(img);
+        tile.prepend(img);
+        tile.onclick = () => {
+          const images = attachments[id].filter(item => item.type.startsWith("image/"));
+          previewFiles(images,images.indexOf(file), item => {
+            const remaining = [...attachments[id]];
+            remaining.splice(remaining.indexOf(item),1);
+            update(id,remaining);
+          });
+        };
       }
-      const name = document.createElement("span");
-      name.textContent = file.name;
+      row.append(tile);
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.className = "secondary";
+      remove.className = "secondary remove-file";
       remove.textContent = "×";
       remove.title = "Удалить " + file.name;
       remove.setAttribute("aria-label", remove.title);
       remove.onclick = () => update(id, attachments[id].filter((_, i) => i !== index));
-      row.append(name, remove);
+      row.append(remove);
       list.append(row);
     });
   }
@@ -187,7 +215,7 @@ function bindAttachments(container, fields, initial, savedTarget) {
     const picker = element.querySelector("input");
     const button = element.querySelector(".attach-record");
     element.querySelector(".paste-record").onclick = () => {
-      select(id);
+      select(targetId === id ? undefined : id);
       container.dispatchEvent(new Event("input", { bubbles: true }));
       container.dispatchEvent(new CustomEvent("file-status", { detail: "" }));
     };
@@ -203,19 +231,22 @@ function bindAttachments(container, fields, initial, savedTarget) {
   }
   return {
     attachments: () => attachments,
+    addFiles: add,
     pasteTarget: () => targetId,
     paste(files) {
       if (!fields.size) return "В базе нет поля для файлов.";
-      if (fields.size === 1) return add(fields.keys().next().value, files);
-      if (targetId) return add(targetId, files);
+      const visible = new Map([...fields].filter(([,node]) => !node.hidden));
+      if (!visible.size) return "Покажите файловые поля кнопкой «Все поля».";
+      if (visible.size === 1) return add(visible.keys().next().value, files);
+      if (visible.has(targetId)) return add(targetId, files);
       const dialog = document.querySelector("#paste-dialog");
       const choices = dialog.querySelector("#paste-choices");
       choices.replaceChildren();
-      for (const [id, element] of fields) {
+      for (const [id, element] of visible) {
         const choice = document.createElement("button");
         choice.type = "button";
         choice.className = "secondary";
-        choice.textContent = element.querySelector("label").textContent;
+        choice.textContent = element.querySelector(".file-label").textContent;
         choice.onclick = () => {
           dialog.close();
           select(id);

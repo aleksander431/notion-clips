@@ -2,17 +2,67 @@
   "manifest_version": 3,
   "name": "Вырезки в Notion",
   "description": "Сохраняйте текст, картинки и ссылки в выбранные страницы Notion.",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "minimum_chrome_version": "127",
-  "permissions": ["activeTab", "contextMenus", "storage", "scripting"],
-  "host_permissions": ["https://api.notion.com/*"],
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "storage",
+    "scripting",
+    "sidePanel",
+    "alarms",
+    "tabs"
+  ],
+  "optional_permissions": [
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://api.notion.com/*"
+  ],
   "icons": {
     "16": "icons/16.png",
     "32": "icons/32.png",
     "48": "icons/48.png",
     "128": "icons/128.png"
   },
-  "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_popup": "popup.html" },
-  "options_ui": { "page": "options.html", "open_in_tab": true }
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "side_panel": {
+    "default_path": "popup.html?panel=1"
+  },
+  "commands": {
+    "note": {
+      "description": "Открыть заметку",
+      "suggested_key": {
+        "default": "Alt+Shift+N"
+      }
+    },
+    "record": {
+      "description": "Создать запись или страницу",
+      "suggested_key": {
+        "default": "Alt+Shift+1"
+      }
+    },
+    "save": {
+      "description": "Сохранить вкладку",
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      }
+    },
+    "shot": {
+      "description": "Снимок в заметку",
+      "suggested_key": {
+        "default": "Alt+Shift+2"
+      }
+    }
+  }
 }

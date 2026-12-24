@@ -1,4 +1,4 @@
-export const STATE_VERSION = 8;
+export const STATE_VERSION = 11;
 
 class ReloadRequired extends Error {
   constructor() {

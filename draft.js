@@ -82,3 +82,30 @@ export async function clearRecordDraft(revision) {
     };
   });
 }
+
+export async function attachScreenshots({ draftId, field, note }, incoming) {
+  await openDrafts();
+  let error;
+  await transact("readwrite", store => {
+    const meta = store.get(note ? "meta" : "record");
+    const files = store.get(note ? "files" : "recordFiles");
+    files.onsuccess = () => {
+      const record = meta.result;
+      if (!record || record.draftId !== draftId) {
+        error = "Черновик записи изменился.";
+        return;
+      }
+      const attachments = note ? { [field]: files.result || [] } : files.result || {};
+      const all = [...Object.values(attachments).flat(), ...incoming];
+      if (all.length > 20 || all.reduce((n, f) => n + f.size, 0) > 20 * 1024 ** 2) {
+        error = "Лимит на запись — 20 файлов и 20 МиБ.";
+        return;
+      }
+      attachments[field] = [...(attachments[field] || []), ...incoming];
+      if (note) store.put(attachments[field], "files");
+      else store.put(attachments, "recordFiles");
+      store.put({ ...record, revision: crypto.randomUUID() }, note ? "meta" : "record");
+    };
+  });
+  if (error) throw new Error(error);
+}

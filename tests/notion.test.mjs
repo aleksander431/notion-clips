@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendClip, createPage, excludeTemplates, recordForm } from "../notion.js";
+import { appendClip, createPage, excludeTemplates, recordForm, noteBlocks } from "../notion.js";
+
+test("Notes preserve plain lines and turn formatting into Notion blocks", () => {
+  const blocks = noteBlocks("План\n**Киото** и *Нара*\n- Билеты\n- [ ] Отель\n- [x] Карта");
+  assert.deepEqual(blocks.map(b => b.type), ["paragraph","bulleted_list_item","to_do","to_do"]);
+  const text = blocks[0].paragraph.rich_text;
+  assert.equal(text.map(run => run.text.content).join(""), "План\nКиото и Нара");
+  assert.equal(text[1].annotations.bold, true);
+  assert.equal(text[3].annotations.italic, true);
+  assert.equal(blocks[2].to_do.checked, false);
+  assert.equal(blocks[3].to_do.checked, true);
+  assert.deepEqual(noteBlocks(""), []);
+});
+
+test("An oversized note is rejected before uploading its files", async t => {
+  const network = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  await assert.rejects(appendClip("mock", "page", {
+    kind: "note", text: Array(100).fill("- item").join("\n"), files: [new File(["x"], "a.txt")]
+  }), /100 блоков/);
+  assert.equal(network.mock.callCount(), 0);
+});
 
 test("Database attachments go to the selected files properties, leaving empty fields alone", async t => {
   const properties = {

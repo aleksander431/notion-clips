@@ -138,13 +138,19 @@ async function request(token, path, options = {}, retryRead = true) {
   throw new NotionError(errorMessages[response.status] || `Ошибка Notion (${response.status}).`, response.status);
 }
 
-function pageEntry(page, parentId) {
-  const title = Object.values(page.properties || {}).find((value) => value.type === "title")?.title;
-  return { id: page.id, name: plainText(title).trim() || "Без названия", parentId };
+function notionIcon(icon) {
+  if (icon?.type === "emoji") return icon.emoji;
+  const url = icon?.custom_emoji?.url || icon?.file?.url || icon?.external?.url;
+  return url?.startsWith("https://") ? url : undefined;
 }
 
-function databaseEntry(id, name, parentId, databaseId = null) {
-  return { id, name: name || "База без названия", parentId, kind: "database", databaseId };
+function pageEntry(page, parentId) {
+  const title = Object.values(page.properties || {}).find((value) => value.type === "title")?.title;
+  return { id: page.id, icon:notionIcon(page.icon), name: plainText(title).trim() || "Без названия", parentId };
+}
+
+function databaseEntry(id, name, parentId, databaseId = null, icon) {
+  return { id, name: name || "База без названия", parentId, kind: "database", databaseId, icon:notionIcon(icon) };
 }
 
 function isActive(item) {
@@ -220,7 +226,7 @@ export async function discoverEntries(token, confirmedEntries = []) {
     if (entry.object === "page") {
       tree.push(pageEntry(entry, await enclosingEntry(entry.parent)));
     } else if (entry.object === "data_source") {
-      tree.push(databaseEntry(entry.id, plainText(entry.title).trim(), await enclosingEntry(entry.database_parent), entry.parent?.database_id));
+      tree.push(databaseEntry(entry.id, plainText(entry.title).trim(), await enclosingEntry(entry.database_parent), entry.parent?.database_id, entry.icon));
     }
   }
   return tree;
@@ -232,7 +238,7 @@ async function listDatabaseSources(token, block, parentId) {
     const database = await response.json();
     if (!isActive(database)) return [];
     return (database.data_sources || []).map((source) => databaseEntry(
-      source.id, source.name?.trim() || block.child_database?.title?.trim(), parentId, database.id || block.id
+      source.id, source.name?.trim() || block.child_database?.title?.trim(), parentId, database.id || block.id, database.icon
     ));
   } catch (error) {
     if (!unavailable(error)) throw error;
@@ -248,7 +254,7 @@ export async function listTreeChildren(token, parent) {
       return response.json();
     });
     return entries.filter(isActive).map((entry) => entry.object === "data_source"
-      ? databaseEntry(entry.id, plainText(entry.title).trim(), parent.id, entry.parent?.database_id)
+      ? databaseEntry(entry.id, plainText(entry.title).trim(), parent.id, entry.parent?.database_id, entry.icon)
       : pageEntry(entry, parent.id));
   }
 
@@ -412,8 +418,9 @@ export async function createPage(token, parent, name, record) {
       for (const file of files) {
         try {
           uploaded.push(await uploadFile(token, file.name, file));
+          await record.progress?.(file);
         } catch (error) {
-          throw new Error(`«${property[0]}» — ${file.name}. ${error.message}`);
+          throw new NotionError(`«${property[0]}» — ${file.name}. ${error.message}`, error.status);
         }
       }
       if (uploaded.length) overrides[id] = { type: "files", files: uploaded };
@@ -437,7 +444,7 @@ export async function createPage(token, parent, name, record) {
     throw error;
   }
   const page = await response.json();
-  return { page: { id: page.id, name, parentId: parent.id }, defaultTemplate: Boolean(template) };
+  return { page: { id: page.id, icon:notionIcon(page.icon), name, parentId: parent.id }, defaultTemplate: Boolean(template) };
 }
 
 async function uploadFile(token, filename, blob) {
@@ -460,16 +467,52 @@ async function uploadBlock(token, filename, blob) {
   return image ? block("image", { type: file.type, file_upload: file.file_upload }) : block("file", file);
 }
 
+export function noteBlocks(text) {
+  if (!text) return [];
+  const blocks = [];
+  let lines = [];
+  function emit(type, content, extra = {}) {
+    const rich_text = [];
+    for (const part of content.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/gu)) {
+      if (!part) continue;
+      const bold = /^\*\*[^*]+\*\*$/.test(part);
+      const italic = /^\*[^*]+\*$/.test(part);
+      const value = bold ? part.slice(2,-2) : italic ? part.slice(1,-1) : part;
+      for (const chunk of value.match(/[\s\S]{1,1000}/gu) || []) {
+        const run = richText(chunk);
+        if (bold || italic) run.annotations = {bold, italic};
+        rich_text.push(run);
+      }
+    }
+    if (rich_text.length > 100) throw new Error("Слишком много форматирования в абзаце.");
+    blocks.push(block(type, {rich_text, ...extra}));
+  }
+  function flush() {
+    if (lines.length) emit("paragraph", lines.join("\n"));
+    lines = [];
+  }
+  for (const line of text.split("\n")) {
+    const match = /^- (?:\[([ xX])\] )?(.*)$/.exec(line);
+    if (!match) { lines.push(line); continue; }
+    flush();
+    if (match[1]) emit("to_do", match[2], {checked: match[1] !== " "});
+    else emit("bulleted_list_item", match[2]);
+  }
+  flush();
+  return blocks;
+}
+
 export async function appendClip(token, id, clip) {
   const children = [];
   if (clip.kind === "note") {
-    const chunks = clip.text.match(/[\s\S]{1,1000}/gu);
-    if (chunks) children.push(block("paragraph", { rich_text: chunks.map(chunk => richText(chunk)) }));
+    children.push(...noteBlocks(clip.text));
+    if (children.length + clip.files.length > 100) throw new Error("В заметке больше 100 блоков. Разделите её на части.");
     for (const file of clip.files) {
       try {
         children.push(await uploadBlock(token, file.name, file));
+        await clip.progress?.(file);
       } catch (error) {
-        throw new Error(`«${file.name}» — ${error.message}`);
+        throw new NotionError(`«${file.name}» — ${error.message}`, error.status);
       }
     }
   } else {
@@ -484,4 +527,9 @@ export async function appendClip(token, id, clip) {
     throw new Error("Выделение слишком большое. Сохраните его по частям.");
   }
   await request(token, `blocks/${id}/children`, { method: "PATCH", body, write: true });
+}
+
+export async function workspaceName(token) {
+  const user = await (await request(token, "users/me")).json();
+  return user.bot?.workspace_name || "";
 }
