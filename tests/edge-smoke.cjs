@@ -110,10 +110,18 @@ test("Edge registers shortcuts and queues offline and uncertain writes",async ()
     await page.click("#fill-tab");
     assert.equal(await page.inputValue("#new-name"),"E");
     assert.equal(await page.inputValue("#record-fields input[type=url]"),"https://example.org/E");
+    assert.equal(await page.locator(".file-tile").count(),1);
     await page.click("#clear-fields");
     assert.equal(await page.inputValue("#new-name"),"");
     assert.equal(await page.inputValue("#record-fields input[type=url]"),"");
-    assert.equal(await page.locator(".file-tile").count(),1);
+    assert.equal(await page.locator(".file-tile").count(),0);
+    await park();
+    await page.reload();
+    await page.click("#new-page");
+    await page.waitForSelector("#submit-create:enabled");
+    assert.equal(await page.inputValue("#new-name"),"");
+    assert.equal(await page.inputValue("#record-fields input[type=url]"),"");
+    assert.equal(await page.locator(".file-tile").count(),0);
   } finally {
     await context.close();
   }

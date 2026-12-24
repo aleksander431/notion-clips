@@ -33,6 +33,7 @@ export function createOptionControl(field, index) {
   const multiple = field.type === "multi_select";
   const selectedIds = new Set(multiple ? field.value : [field.value]);
   let selected = field.options.filter((option) => selectedIds.has(option.id));
+  let cleared = false;
   let rows = [];
   let active = -1;
   let typedChoice = null;
@@ -83,12 +84,13 @@ export function createOptionControl(field, index) {
 
   function renderSelected() {
     if (isStatus) {
-      const option = selected[0] || field.options.find((item) => item.id === field.defaultOptionId);
-      const value = option ? chip(option) : textElement("span", "option-placeholder", "По умолчанию");
+      const option = selected[0] || (!cleared && field.options.find((item) => item.id === field.defaultOptionId));
+      const placeholder = cleared ? "Выберите статус" : "По умолчанию";
+      const value = option ? chip(option) : textElement("span", "option-placeholder", placeholder);
       const arrow = textElement("span", "option-arrow", "▾");
       arrow.setAttribute("aria-hidden", "true");
       trigger.replaceChildren(value, arrow);
-      trigger.setAttribute("aria-label", `${field.name}: ${option?.name || "По умолчанию"}`);
+      trigger.setAttribute("aria-label", `${field.name}: ${option?.name || placeholder}`);
       return;
     }
 
@@ -132,6 +134,7 @@ export function createOptionControl(field, index) {
   }
 
   function choose(option) {
+    cleared = false;
     if (!option) selected = [];
     else if (multiple && selected.includes(option)) selected = selected.filter((item) => item !== option);
     else selected = multiple ? [...selected, option] : [option];
@@ -147,7 +150,7 @@ export function createOptionControl(field, index) {
     row.id = `${list.id}-${rows.length}`;
     row.className = "option-row";
     row.setAttribute("role", "option");
-    const current = selected.includes(option) || (isStatus && !selected.length && option?.id === field.defaultOptionId);
+    const current = selected.includes(option) || (isStatus && !cleared && !selected.length && option?.id === field.defaultOptionId);
     row.setAttribute("aria-selected", String(current));
     if (actionLabel) row.textContent = actionLabel;
     else row.append(chip(option));
@@ -255,7 +258,9 @@ export function createOptionControl(field, index) {
   return {
     element,
     query: () => isStatus ? "" : trigger.value,
-    restore(value, query) {
+    cleared: () => cleared,
+    restore(value, query, empty = false) {
+      cleared = isStatus && empty;
       const values = multiple ? value : [value];
       selected = values.filter(Boolean).map(item => typeof item === "string"
         ? field.options.find(option => option.id === item)

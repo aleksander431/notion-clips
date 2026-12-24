@@ -261,7 +261,7 @@ export async function fieldLayout(database,fields,container,name,tab,isNew,contr
     if (!edited() || confirm("Заменить название и автозаполняемые поля данными текущей вкладки? Остальные поля и вложения сохранятся.")) return fill(true);
   };
   $("#clear-fields").onclick = () => {
-    if (edited() && !confirm("Очистить название и свойства записи? Вложения останутся.")) return;
+    if ((edited() || Object.keys(controls.attachments()).length) && !confirm("Очистить все поля записи и удалить все вложения из черновика?")) return;
     name.value = "";
     controls.clearValues();
     container.dispatchEvent(new CustomEvent("input",{bubbles:true,detail:{manual:true}}));

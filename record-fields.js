@@ -102,14 +102,14 @@ export function renderRecordFields(container, fields, saved = {}, attachments = 
   // Files are stored in attachments. Never snapshot or restore the browser's fake path.
   const inputs = control => [...control.element.querySelectorAll('input:not([type="file"]), textarea')];
   function snapshot(control) {
-    if (control.restore) return { value: control.read(), query: control.query() };
+    if (control.restore) return { value: control.read(), query: control.query(), cleared: control.cleared() };
     return inputs(control).map(input => input.type === "checkbox" ? input.checked : input.value);
   }
   const defaults = controls.map(control => JSON.stringify(snapshot(control)));
   controls.forEach((control, index) => {
     const draft = saved[control.id];
     if (!draft || draft.type !== fields[index].type) return;
-    if (control.restore) control.restore(draft.data.value, draft.data.query);
+    if (control.restore) control.restore(draft.data.value, draft.data.query, draft.data.cleared);
     else inputs(control).forEach((input, i) => {
       if (input.type === "checkbox") input.checked = draft.data[i];
       else input.value = draft.data[i];
@@ -136,11 +136,12 @@ export function renderRecordFields(container, fields, saved = {}, attachments = 
     if (control?.restore && (replace || (!control.read() && !control.query()))) control.restore(value,"");
   }
   function clearValues() {
+    uploads.clearFiles();
     controls.forEach((control,index) => {
       const field = fields[index];
       if (field.type === "files") return;
       if (control.restore) {
-        control.restore(field.type === "multi_select" ? [] : field.type === "status" ? field.defaultOptionId : null,"");
+        control.restore(field.type === "multi_select" ? [] : null,"",true);
       } else for (const input of inputs(control)) {
         if (input.type === "checkbox") input.checked = false;
         else input.value = "";
@@ -242,6 +243,11 @@ function bindAttachments(container, fields, initial, savedTarget) {
     display(id);
   }
   return {
+    clearFiles() {
+      attachments = {};
+      select(undefined);
+      for (const id of fields.keys()) display(id);
+    },
     attachments: () => attachments,
     addFiles: add,
     pasteTarget: () => targetId,
