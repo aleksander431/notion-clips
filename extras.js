@@ -128,7 +128,7 @@ export function previewFiles(images, index, remove) {
   dialog.showModal();
 }
 
-export async function fieldLayout(database,fields,container,name,tab,isNew,controls,valid) {
+export async function fieldLayout(database,fields,container,name,tab,isNew,controls,edited,valid) {
   const key = "layout:" + database;
   const config = (await chrome.storage.local.get(key))[key] || {};
   if (!valid()) return;
@@ -227,7 +227,7 @@ export async function fieldLayout(database,fields,container,name,tab,isNew,contr
     const current = tab();
     const url = webUrl(current?.url) ? current.url : "";
     const title = current?.title?.slice(0,2000) || "";
-    if ((manual || config.title) && !name.value) name.value = title;
+    if (title && (manual || (config.title && !name.value))) name.value = title;
     const today = new Date();
     const date = new Date(today - today.getTimezoneOffset()*60000).toISOString().slice(0,10);
     let selected = "";
@@ -245,18 +245,27 @@ export async function fieldLayout(database,fields,container,name,tab,isNew,contr
       if (node.hidden) continue;
       const {source,fixed} = config.sources?.[field.id] || {};
       if (source?.startsWith("option:") && ["select","status"].includes(field.type)) {
-        controls.setDefault(field.id,source.slice(7));
+        controls.setDefault(field.id,source.slice(7),manual);
         continue;
       }
       const input = node.querySelector("textarea,input");
-      if (!input || input.value || ["files","status","select","multi_select","checkbox"].includes(field.type)) continue;
+      if (!input || (!manual && input.value) || ["files","status","select","multi_select","checkbox"].includes(field.type)) continue;
       const value = manual && !mapped && field === urls[0] ? url : ({today:date,title,url,selected,fixed})[source];
       if (value && (field.type !== "url" || value.length <= 2000)) input.value = value.slice(0,2000);
     }
-    container.dispatchEvent(new Event("input",{bubbles:true}));
+    container.dispatchEvent(new CustomEvent("input",{bubbles:true,detail:{manual}}));
   }
   apply();
   $("#create-fields").classList.add("layout-ready");
-  $("#fill-tab").onclick = () => fill(true);
+  $("#fill-tab").onclick = () => {
+    if (!edited() || confirm("Заменить название и автозаполняемые поля данными текущей вкладки? Остальные поля и вложения сохранятся.")) return fill(true);
+  };
+  $("#clear-fields").onclick = () => {
+    if (edited() && !confirm("Очистить название и свойства записи? Вложения останутся.")) return;
+    name.value = "";
+    controls.clearValues();
+    container.dispatchEvent(new CustomEvent("input",{bubbles:true,detail:{manual:true}}));
+    name.focus();
+  };
   if (isNew) await fill(false);
 }

@@ -131,11 +131,23 @@ export function renderRecordFields(container, fields, saved = {}, attachments = 
     });
     return Object.fromEntries(changed);
   }
-  function setDefault(id,value) {
+  function setDefault(id,value,replace = false) {
     const control = controls.find(c => c.id === id);
-    if (control?.restore && !control.read() && !control.query()) control.restore(value,"");
+    if (control?.restore && (replace || (!control.read() && !control.query()))) control.restore(value,"");
   }
-  return { changes, draftFields, setDefault, ...uploads };
+  function clearValues() {
+    controls.forEach((control,index) => {
+      const field = fields[index];
+      if (field.type === "files") return;
+      if (control.restore) {
+        control.restore(field.type === "multi_select" ? [] : field.type === "status" ? field.defaultOptionId : null,"");
+      } else for (const input of inputs(control)) {
+        if (input.type === "checkbox") input.checked = false;
+        else input.value = "";
+      }
+    });
+  }
+  return { changes, draftFields, setDefault, clearValues, ...uploads };
 }
 
 function bindAttachments(container, fields, initial, savedTarget) {

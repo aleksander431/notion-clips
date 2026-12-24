@@ -395,12 +395,13 @@ mark {color:inherit;background:transparent;text-decoration:underline 2px var(--g
 .tools { display:flex; align-items:center; justify-content:space-between; gap:5px; margin:8px 0; flex-wrap:wrap; }
 .tools button, #layout-list button, #jobs button {padding:5px 9px; min-height:32px}
 .create-heading, .name-row { display: flex; align-items: center; gap: 10px; }
-.create-heading { justify-content: space-between; }
-#create-fields:not(.layout-ready) :is(#edit-layout, #fill-tab, #show-all) { display: none; }
-#edit-layout { width: 32px; height: 32px; margin: -5px -5px -5px 0; }
+.create-heading { gap: 4px; }
+#create-title { margin-right: auto; }
+#create-fields:not(.layout-ready) :is(#edit-layout, #fill-tab, #clear-fields, #show-all) { display: none; }
+.create-heading .icon-button { width: 32px; height: 32px; margin-block: -5px; }
 .name-row { margin-top: 5px; align-items: stretch; }
 #new-name { margin: 0; flex: 1; }
-#fill-tab { width: 36px; height: auto; }
+
 #show-all { padding: 5px 9px; margin-bottom: 10px; }
 #activity,#layout,#file-preview {padding-bottom:14px}
 #jobs article,#layout-list section {border-block-start:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}

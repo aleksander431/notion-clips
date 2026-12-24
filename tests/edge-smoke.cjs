@@ -70,6 +70,50 @@ test("Edge registers shortcuts and queues offline and uncertain writes",async ()
     await page.locator("#jobs article button").first().click();
     await page.waitForFunction(() => document.querySelector("#jobs").innerText.includes("История · 2"));
     assert.equal(await worker.evaluate(() => self.calls),3);
+    await worker.evaluate(async () => {
+      const {notionTree} = await chrome.storage.local.get("notionTree");
+      notionTree.databases.push({kind:"database",id:"db",databaseId:"db",name:"Travel",parentId:notionTree.pages[0].id});
+      await chrome.storage.local.set({notionTree,"layout:db":{title:true,sources:{url:{source:"url"}}}});
+      self.fetch = async () => Response.json({templates:[],properties:{
+        URL:{id:"url",type:"url"},Notes:{id:"notes",type:"rich_text"},Files:{id:"files",type:"files"}
+      }});
+    });
+    await page.addInitScript(() => {
+      chrome.tabs.query = async () => [{id:1,title:location.hash.slice(1),url:"https://example.org/" + location.hash.slice(1)}];
+    });
+    async function openRecord(tab,expected) {
+      await page.evaluate(tab => { location.hash = tab; },tab);
+      await page.reload();
+      await page.waitForSelector("#new-page:enabled");
+      if (!await page.isVisible("#create-dialog")) await page.click("#new-page");
+      await page.waitForSelector("#submit-create:enabled");
+      assert.equal(await page.inputValue("#new-name"),expected);
+      assert.equal(await page.inputValue("#record-fields input[type=url]"),"https://example.org/" + expected);
+    }
+    async function park() {
+      await page.click("#cancel-create");
+      await page.waitForSelector("#create-dialog",{state:"hidden"});
+    }
+    await openRecord("A","A");
+    await park();
+    await openRecord("B","B");
+    await page.fill("#record-fields textarea","manual");
+    await park();
+    await openRecord("C","B");
+    assert.equal(await page.inputValue("#record-fields textarea"),"manual");
+    await page.click("#delete-create");
+    await page.waitForSelector("#create-dialog",{state:"hidden"});
+    await openRecord("D","D");
+    await page.locator(".record-files input").setInputFiles({name:"doc.txt",mimeType:"text/plain",buffer:Buffer.from("test")});
+    await park();
+    await openRecord("E","D");
+    await page.click("#fill-tab");
+    assert.equal(await page.inputValue("#new-name"),"E");
+    assert.equal(await page.inputValue("#record-fields input[type=url]"),"https://example.org/E");
+    await page.click("#clear-fields");
+    assert.equal(await page.inputValue("#new-name"),"");
+    assert.equal(await page.inputValue("#record-fields input[type=url]"),"");
+    assert.equal(await page.locator(".file-tile").count(),1);
   } finally {
     await context.close();
   }

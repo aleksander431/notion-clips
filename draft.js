@@ -62,9 +62,18 @@ export function readRecordDraft() {
   });
 }
 
-export function saveRecordDraft({ attachments, ...record }, filesChanged) {
+export function readAutofillRevision() {
+  return transact("readonly", store => {
+    const request = store.get("autofillRevision");
+    return () => request.result;
+  });
+}
+
+export function saveRecordDraft({ attachments, ...record }, filesChanged, automatic = false) {
   return transact("readwrite", store => {
     store.put(record, "record");
+    if (automatic) store.put(record.revision, "autofillRevision");
+    else store.delete("autofillRevision");
     if (filesChanged) store.put(attachments, "recordFiles");
     store.transaction.commit();
   });
@@ -78,6 +87,7 @@ export async function clearRecordDraft(revision) {
       if (record.result?.revision === revision) {
         store.delete("record");
         store.delete("recordFiles");
+        store.delete("autofillRevision");
       }
     };
   });

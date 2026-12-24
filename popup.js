@@ -3,7 +3,7 @@ import { notionPageUrl, webUrl } from "./notion.js";
 import { offerExtensionReload, readExtensionState } from "./extension-state.js";
 import { renderRecordFields } from "./record-fields.js";
 import { pagePicker, pickedFile } from "./page-picker.js";
-import { openDrafts, readDraft, saveDraft, clearDraft, readRecordDraft, saveRecordDraft, clearRecordDraft } from "./draft.js";
+import { openDrafts, readDraft, saveDraft, clearDraft, readRecordDraft, readAutofillRevision, saveRecordDraft, clearRecordDraft } from "./draft.js";
 
 const panel = document.querySelector("#notion-pages");
 const tree = document.querySelector("#tree");
@@ -78,6 +78,8 @@ let createsRecord = false;
 let recordTemplateId;
 let recordControls;
 let recordDraft;
+let recordEdited = false;
+let autofillRevision;
 let recordWrite;
 let storedAttachments;
 let recordFormRequest = 0;
@@ -811,9 +813,8 @@ function rememberRecord(parked = false) {
     databaseId: id, name: newName.value, revision: crypto.randomUUID(), parked, attachments, pasteTarget,
     fields: recordControls?.draftFields() ?? fields
   };
-  document.querySelector("#record-saved").hidden = true;
-  recordWrite = saveRecordDraft(recordDraft, attachments !== storedAttachments).then(() => {
-    if (dialog.open) document.querySelector("#record-saved").hidden = false;
+  autofillRevision = recordEdited ? undefined : recordDraft.revision;
+  recordWrite = saveRecordDraft(recordDraft, attachments !== storedAttachments, !recordEdited).then(() => {
     storedAttachments = attachments;
     return true;
   }).catch(() => {
@@ -908,7 +909,7 @@ async function startAttachment(event) {
   }
 }
 
-async function loadRecordForm(isNew = false) {
+async function loadRecordForm() {
   createFields.classList.remove("layout-ready");
   const request = ++recordFormRequest;
   recordControls = undefined;
@@ -926,8 +927,9 @@ async function loadRecordForm(isNew = false) {
     const properties = document.querySelector("#properties");
     properties.hidden = !form.fields.length;
     recordTemplateId = form.templateId;
-    recordControls = renderRecordFields(recordFields, form.fields, recordDraft?.fields, recordDraft?.attachments, recordDraft?.pasteTarget);
-    await fieldLayout(newDatabase.value,form.fields,recordFields,newName,() => tab,isNew === true,recordControls,
+    const autofill = !recordEdited && !Object.keys(recordDraft?.attachments || {}).length;
+    recordControls = renderRecordFields(recordFields, form.fields, autofill ? {} : recordDraft?.fields, recordDraft?.attachments, recordDraft?.pasteTarget);
+    await fieldLayout(newDatabase.value,form.fields,recordFields,newName,() => tab,autofill,recordControls,() => recordEdited,
       () => request === recordFormRequest && dialog.open);
     if (request !== recordFormRequest || !dialog.open) return;
     checkPicker(request);
@@ -961,15 +963,16 @@ function openCreate(draft) {
   createFields.classList.remove("layout-ready");
   const cancel = document.querySelector("#cancel-create");
   document.querySelector("#delete-create").hidden = !createsRecord;
-  document.querySelector("#record-saved").hidden = true;
   cancel.title = createsRecord ? "Закрыть и сохранить черновик" : "Отмена";
   cancel.setAttribute("aria-label", cancel.title);
   document.querySelector("#create-title").textContent = createsRecord ? "Новая запись в базе" : "Новая подстраница";
   document.querySelector("#database-field").hidden = databases.length < 2;
   newDatabase.replaceChildren(...databases.map((database) => new Option(database.name, database.id)));
+  // Old drafts have no edit marker. Preserve them rather than guessing their origin.
+  recordEdited = !!draft && (draft.revision !== autofillRevision || Object.keys(draft.attachments || {}).length > 0);
   if (draft) {
     newDatabase.value = draft.databaseId;
-    newName.value = draft.name;
+    if (recordEdited) newName.value = draft.name;
   }
   const parentHint = document.querySelector("#new-parent");
   parentHint.hidden = databases.length > 1;
@@ -979,7 +982,7 @@ function openCreate(draft) {
   setStatus(createStatus, "");
   dialog.showModal();
   if (createsRecord) {
-    loadRecordForm(!draft);
+    loadRecordForm();
     rememberRecord();
   }
 }
@@ -992,7 +995,10 @@ add.addEventListener("click", () => {
 });
 
 createForm.addEventListener("input", event => {
-  if (event.target !== newDatabase) rememberRecord();
+  if (event.target === newDatabase) return;
+  if (event.target !== recordFields || event.detail?.manual) recordEdited = true;
+  if (Object.keys(recordControls?.attachments() || {}).length) recordEdited = true;
+  rememberRecord();
 });
 recordFields.addEventListener("file-status", event => setStatus(createStatus, event.detail ? "error" : "", event.detail));
 document.addEventListener("paste", event => {
@@ -1010,7 +1016,7 @@ newDatabase.addEventListener("change", () => {
     newDatabase.value = recordDraft.databaseId;
     return;
   }
-  loadRecordForm(true);
+  loadRecordForm();
   rememberRecord();
 });
 retryRecordFields.addEventListener("click", loadRecordForm);
@@ -1152,6 +1158,7 @@ async function initializePopup() {
     try {
       await openDrafts();
       recordDraft = await readRecordDraft();
+      autofillRevision = await readAutofillRevision();
       storedAttachments = recordDraft?.attachments;
     } catch {
       setStatus(treeStatus, "error", "Не удалось прочитать черновик записи.");

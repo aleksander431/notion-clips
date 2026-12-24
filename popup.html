@@ -193,6 +193,12 @@
       <fieldset id="create-fields">
         <div class="create-heading">
           <h2 id="create-title">Новая подстраница</h2>
+          <button type="button" class="icon-button icon-quiet" id="fill-tab" title="Перезаполнить из текущей вкладки" aria-label="Перезаполнить из текущей вкладки">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 4v5m3 3v5m-3-3 3 3 3-3"/></svg>
+          </button>
+          <button type="button" class="icon-button icon-quiet" id="clear-fields" title="Очистить поля, оставив вложения" aria-label="Очистить поля, оставив вложения">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 14 10-11a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3L12 21H8l-5-4a2 2 0 0 1 0-3ZM8 9l9 7M12 21h9"/></svg>
+          </button>
           <button type="button" class="icon-button icon-quiet" id="edit-layout" title="Настройки базы" aria-label="Настройки базы"><svg aria-hidden="true"><use href="#icon-settings"/></svg></button>
         </div>
         <p id="new-parent" class="hint"></p>
@@ -202,9 +208,6 @@
         <label for="new-name">Название</label>
         <div class="name-row">
           <input id="new-name" type="text" maxlength="2000" required autofocus>
-          <button type="button" class="secondary icon-button" id="fill-tab" title="Из вкладки" aria-label="Заполнить из текущей вкладки">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 4v5m3 3v5m-3-3 3 3 3-3"/></svg>
-          </button>
         </div>
         <section id="record-options" class="record-form" hidden>
           <p id="record-template" class="hint" hidden></p>
@@ -219,7 +222,6 @@
           </button>
         </section>
         <div class="form-footer">
-<p id="record-saved" class="hint" role="status" hidden>Черновик сохранён</p>
       <p class="status" id="create-status" role="status" hidden></p>
           <button type="button" class="secondary" id="retry-create" hidden>Повторить создание</button>
 
