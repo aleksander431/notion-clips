@@ -42,6 +42,11 @@
       <label for="after-save">Действие в окне расширения</label>
       <select id="after-save"><option value="notice">Показать результат и ссылку</option><option value="close">Закрыть окно</option><option value="open">Открыть страницу в Notion</option></select>
     </section>
+    <section class="panel">
+      <h2>Качество изображений</h2>
+      <p>Для загрузки оригиналов с других доменов можно разрешить доступ ко всем HTTPS-сайтам. Расширение запрашивает только выбранные картинки. Если файл недоступен, возможен снимок видимой области.</p>
+      <button type="button" class="secondary" id="originals">Разрешить загрузку оригиналов</button>
+    </section>
     <section class="panel" id="snip-settings" hidden>
       <h2>Снимки экрана</h2>
       <p>По умолчанию можно выделить область вкладки. Для снимка любого окна установите компонент Windows по <a href="https://github.com/aleksander431/notion-clips#системные-ножницы-windows" target="_blank" rel="noopener noreferrer">инструкции в README</a>.</p>

@@ -8,6 +8,7 @@ export function pagePicker(action, params) {
   const { mode, field, draftId } = params;
   const crop = mode === "crop";
   const selected = new Map();
+  const screenshots = new Set();
   const host = document.createElement("div");
   host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important";
   const root = host.attachShadow({mode:"closed"});
@@ -82,6 +83,7 @@ export function pagePicker(action, params) {
   };
   clear.onclick = () => {
     selected.clear();
+    screenshots.clear();
     for (const box of boxes.values()) box.classList.remove("picked");
     info();
   };
@@ -153,6 +155,7 @@ export function pagePicker(action, params) {
     }
     const size = [...selected.values()].reduce((n,data)=>n+(data?.length || 0)*.75,0);
     if (size) label.textContent += " · " + (size < 104858 ? Math.ceil(size/1024) + " КиБ" : (size/1048576).toLocaleString("ru",{maximumFractionDigits:1}) + " МиБ");
+    if (screenshots.size) label.textContent += " · Снимки вместо оригинала: " + screenshots.size;
     if (!selected.size) preview.hidden = true;
     show.disabled = clear.disabled = !selected.size;
     show.textContent = preview.hidden ? "Просмотр" : "Скрыть";
@@ -175,9 +178,46 @@ export function pagePicker(action, params) {
     }});
   }
   const repaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  async function original(img) {
+    const current = img.currentSrc || img.src;
+    // Use only the responsive source active for this picture, not alternate crops.
+    const sets = [...(img.closest("picture")?.querySelectorAll("source") || []), img];
+    const urls = [];
+    for (const source of sets) {
+      const variants = [];
+      for (const match of source.srcset.matchAll(/(?:^|,)\s*([^,\s]+)\s+([\d.]+)[wx](?=\s*(?:,|$))/g)) {
+        try { variants.push({url:new URL(match[1],img.baseURI).href, size:Number(match[2])}); } catch {}
+      }
+      if (variants.some(v => v.url === current) || (source === img && current === img.src)) {
+        variants.sort((a,b) => b.size-a.size);
+        if (variants.length) urls.push(variants[0].url);
+        break;
+      }
+    }
+    for (const url of new Set([...urls,current])) {
+      if (!/^https?:/.test(url)) continue;
+      try {
+        const result = await chrome.runtime.sendMessage({type:"picker-original",key:params.key,url});
+        if (result?.data) return result.data;
+      } catch { /* The browser may deny access to a different host. */ }
+    }
+    // naturalWidth may be density-corrected for a 2x srcset. Use decoded pixels.
+    const bitmap = await createImageBitmap(img);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap,0,0);
+      const data = canvas.toDataURL("image/png");
+      if (data === "data:,") throw new Error("Слишком большое изображение.");
+      return data;
+    } finally { bitmap.close(); }
+  }
   async function toggle(img, box) {
     if (finishing) return;
     if (selected.delete(img)) {
+      screenshots.delete(img);
       box.classList.remove("picked");
       info();
       return;
@@ -187,15 +227,12 @@ export function pagePicker(action, params) {
     box.classList.add("picked");
     info();
     try {
-      const canvas = document.createElement("canvas");
-      const scale = Math.min(1, 4096 / Math.max(img.naturalWidth,img.naturalHeight));
-      canvas.width = Math.max(1,Math.round(img.naturalWidth*scale));
-      canvas.height = Math.max(1,Math.round(img.naturalHeight*scale));
-      canvas.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);
       let data;
       try {
-        data = canvas.toDataURL("image/png");
-      } catch {
+        data = await original(img);
+      } catch (error) {
+        if (error.name !== "SecurityError") throw error;
+        if (!selected.has(img)) return;
         const r = img.getBoundingClientRect();
         if (r.left<0 || r.top<0 || r.right>innerWidth || r.bottom>innerHeight) throw new Error("Покажите картинку целиком или используйте снимок области.");
         host.style.setProperty("visibility","hidden","important");
@@ -204,6 +241,7 @@ export function pagePicker(action, params) {
           const result = await capture(r);
           if (result.error) throw new Error(result.error);
           data = result.data;
+          if (selected.has(img)) screenshots.add(img);
         } finally {host.style.removeProperty("visibility");}
       }
       if (!selected.has(img)) return;
@@ -213,6 +251,7 @@ export function pagePicker(action, params) {
       info();
     } catch (error) {
       selected.delete(img);
+      screenshots.delete(img);
       box.classList.remove("picked");
       info();
       label.textContent = error.message;
@@ -348,4 +387,12 @@ export function pagePicker(action, params) {
     close, status:()=>finishing ? null : ({field,draftId,mode,count:selected.size}),
     collect:()=>({field,draftId,images:[...selected.values()]})
   };
+}
+
+export async function pickedFile(data,index) {
+  const match = /^data:image\/(png|jpeg|webp|gif|avif);base64,/.exec(data);
+  if (!match) throw new Error("Не удалось прочитать картинку.");
+  const blob = await (await fetch(data)).blob();
+  const extension = match[1] === "jpeg" ? "jpg" : match[1];
+  return new File([blob], "image-" + Date.now() + "-" + (index+1) + "." + extension, {type:blob.type});
 }

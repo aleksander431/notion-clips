@@ -2,7 +2,7 @@ import {activity, previewFiles, fieldLayout} from "./extras.js";
 import { notionPageUrl, webUrl } from "./notion.js";
 import { offerExtensionReload, readExtensionState } from "./extension-state.js";
 import { renderRecordFields } from "./record-fields.js";
-import { pagePicker } from "./page-picker.js";
+import { pagePicker, pickedFile } from "./page-picker.js";
 import { openDrafts, readDraft, saveDraft, clearDraft, readRecordDraft, saveRecordDraft, clearRecordDraft } from "./draft.js";
 
 const panel = document.querySelector("#notion-pages");
@@ -869,8 +869,7 @@ async function startAttachment(event) {
       const choice = await callPagePicker("collect");
       if (!choice || choice.field !== field || choice.draftId !== draftId) throw new Error("Выбор завершён. Откройте расширение заново.");
       if (choice.images.some(data => !data)) throw new Error("Картинки ещё загружаются. Повторите через секунду.");
-      const files = await Promise.all(choice.images.map(async (data, index) =>
-        new File([await (await fetch(data)).blob()], `image-${Date.now()}-${index + 1}.png`, { type: "image/png" })));
+      const files = await Promise.all(choice.images.map(pickedFile));
       if (files.length) {
         fieldset.disabled = false;
         const error = note ? attachFiles(files) : recordControls.addFiles(field, files);

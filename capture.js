@@ -1,4 +1,4 @@
-import { pagePicker } from "./page-picker.js";
+import { pagePicker, pickedFile } from "./page-picker.js";
 import { attachScreenshots } from "./draft.js";
 
 const sessionKey = id => "picker-" + id;
@@ -33,6 +33,15 @@ export async function startPicker({ tabId, field, draftId, mode, note, side }) {
   return {};
 }
 
+function imageData(blob) {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function handlePicker(message, sender) {
   const tab = sender.tab;
   const name = sessionKey(tab.id);
@@ -40,14 +49,37 @@ async function handlePicker(message, sender) {
   if (!session || session.key !== message.key || session.documentId !== sender.documentId || Date.now() > session.until) {
     throw new Error("Выбор устарел. Начните заново.");
   }
+  if (message.type === "picker-original") {
+    const url = new URL(message.url);
+    if (session.mode !== "images" || !["https:","http:"].includes(url.protocol) || url.username || url.password) return {};
+    const response = await fetch(url.href, {
+      credentials:"omit",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(6000)
+    });
+    const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const limit = 20 * 1024 ** 2;
+    if (!response.ok || !/^image\/(png|jpeg|gif|webp|avif)$/.test(type) || Number(response.headers.get("content-length")) > limit) {
+      await response.body?.cancel();
+      return {};
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let size = 0;
+    while (true) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) { await reader.cancel(); return {}; }
+      chunks.push(value);
+    }
+    const blob = new Blob(chunks,{type});
+    const bitmap = await createImageBitmap(blob);
+    bitmap.close();
+    return {data:await imageData(blob)};
+  }
   if (message.type === "picker-finish") {
     if (message.images?.length) {
       if (session.mode !== "images" || message.images.length > 20) throw new Error("Проверьте выбор картинок.");
-      const files = await Promise.all(message.images.map(async (data, index) => {
-        if (!data.startsWith("data:image/png;base64,")) throw new Error("Не удалось прочитать картинку.");
-        const blob = await (await fetch(data)).blob();
-        return new File([blob], `image-${Date.now()}-${index+1}.png`, { type: "image/png" });
-      }));
+      const files = await Promise.all(message.images.map(pickedFile));
       await attachScreenshots(session, files);
     }
     await chrome.storage.session.remove(name);
@@ -68,21 +100,14 @@ async function handlePicker(message, sender) {
   canvas.getContext("2d").drawImage(bitmap, x*sx, y*sy, width*sx, height*sy, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   const blob = await canvas.convertToBlob();
-  if (session.mode === "images") {
-    const reader = new FileReader();
-    return new Promise((resolve,reject)=>{
-      reader.onload = () => resolve({data:reader.result});
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-  }
+  if (session.mode === "images") return {data:await imageData(blob)};
   await chrome.storage.session.remove(name);
   await saveShot(session, blob);
   return {};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (!["picker-crop", "picker-finish"].includes(message.type) || sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0) return false;
+  if (!["picker-crop", "picker-finish", "picker-original"].includes(message.type) || sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0) return false;
   handlePicker(message, sender).then(reply, error => reply({error:error.message}));
   return true;
 });

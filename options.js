@@ -102,3 +102,17 @@ try {
   setStatus("error", error.message);
   offerExtensionReload(error);
 }
+
+const originals = document.querySelector("#originals");
+const imageAccess = {origins:["https://*/*"]};
+async function updateOriginals() {
+  const granted = await chrome.permissions.contains(imageAccess);
+  originals.setAttribute("aria-pressed",String(granted));
+  originals.textContent = granted ? "Отключить расширенный доступ" : "Разрешить загрузку оригиналов";
+}
+originals.onclick = async () => {
+  if (originals.getAttribute("aria-pressed") === "true") await chrome.permissions.remove(imageAccess);
+  else await chrome.permissions.request(imageAccess);
+  await updateOriginals();
+};
+updateOriginals();
